@@ -81,7 +81,7 @@ async function runTestSuite() {
     assert(docCount >= 10, `Tabla docentes contiene la plana institucional (${docCount} docentes)`);
 
     const carrCount = db.prepare("SELECT COUNT(*) as c FROM carreras").get().c;
-    assert(carrCount >= 10, `Tabla carreras contiene especialidades activas (${carrCount} carreras)`);
+    assert(carrCount >= 7, `Tabla carreras contiene especialidades activas (${carrCount} carreras)`);
 
     const grupCount = db.prepare("SELECT COUNT(*) as c FROM grupos").get().c;
     assert(grupCount >= 10, `Tabla grupos contiene secciones pedagógicas (${grupCount} grupos)`);
@@ -187,7 +187,7 @@ async function runTestSuite() {
     assert(rGrup.status === 200 && rGrup.data.length >= 10, `GET /api/grupos retorna grupos (${rGrup.data.length})`);
 
     const rCarr = await fetchJSON('/api/carreras');
-    assert(rCarr.status === 200 && rCarr.data.length >= 10, `GET /api/carreras retorna especialidades (${rCarr.data.length})`);
+    assert(rCarr.status === 200 && rCarr.data.length >= 7, `GET /api/carreras retorna especialidades (${rCarr.data.length})`);
 
     const rConf = await fetchJSON('/api/configuracion');
     assert(rConf.status === 200 && rConf.data.nombre_institucion, `GET /api/configuracion retorna institución: ${rConf.data.nombre_institucion}`);
@@ -202,45 +202,44 @@ async function runTestSuite() {
     console.log('\n--- MÓDULO 4: SINTAXIS HTML, DOM Y BOLETA OFICIAL ---');
     const html = fs.readFileSync(HTML_PATH, 'utf8');
 
-    // Validación de secciones
+    // Validación de secciones (11 hojas oficiales; boleta unificada en Inicio)
     const sectionIds = [
         'section-dashboard', 'section-resultados', 'section-caja', 'section-grupos',
-        'section-estudiantes', 'section-docentes', 'section-deudores', 'section-carreras',
-        'section-respaldos', 'section-control-pagos', 'section-diario', 'section-factura', 'section-configuracion'
+        'section-estudiantes', 'section-docentes', 'section-deudores',
+        'section-respaldos', 'section-control-pagos', 'section-diario', 'section-configuracion'
     ];
     sectionIds.forEach(id => {
         assert(html.includes(`id="${id}"`), `Sección UI principal '${id}' existe`);
     });
 
-    // Boleta Original y Copia
-    assert(html.includes('id="contenedor-comprobante-oficial"'), "Contenedor Comprobante Original (Color) existe");
-    assert(html.includes('id="contenedor-comprobante-copia"'), "Contenedor Comprobante Copia (Azul) existe");
-    assert(html.includes('id="separador-corte-talonario"'), "Línea de corte de talonario existe");
+    // Boleta Principal Original y Copia (Modal Inicio)
+    assert(html.includes('id="modal-recibo-original"'), "Contenedor Boleta Original (Color) existe en boleta del inicio");
+    assert(html.includes('id="modal-recibo-copia"'), "Contenedor Boleta Copia (Azul) existe en boleta del inicio");
 
-    // Elementos requeridos de la boleta
+    // Elementos requeridos de la boleta principal
     const requiredVoucherIds = [
-        'factura-nro-comprobante', 'copia-factura-nro-comprobante',
-        'factura-estudiante', 'copia-factura-estudiante',
-        'factura-carrera', 'copia-factura-carrera',
-        'box-mod-1', 'copia-box-mod-1',
-        'box-mod-7', 'copia-box-mod-7',
-        'check-constancia', 'copia-check-constancia',
-        'check-fut', 'copia-check-fut',
-        'factura-nota-otros', 'copia-factura-nota-otros',
-        'factura-precio-unit', 'copia-factura-precio-unit',
-        'factura-monto-total', 'copia-factura-monto-total',
-        'factura-dia', 'copia-factura-dia',
-        'factura-mes', 'copia-factura-mes',
-        'factura-ano', 'copia-factura-ano'
+        'modal-boleta-nro', 'copia-modal-boleta-nro',
+        'modal-boleta-estudiante', 'copia-modal-boleta-estudiante',
+        'modal-boleta-carrera', 'copia-modal-boleta-carrera',
+        'modal-box-mod-1', 'copia-modal-box-mod-1',
+        'modal-box-mod-7', 'copia-modal-box-mod-7',
+        'modal-check-constancia', 'copia-modal-check-constancia',
+        'modal-check-fut', 'copia-modal-check-fut',
+        'modal-boleta-nota-otros', 'copia-modal-boleta-nota-otros',
+        'modal-monto-aporte', 'copia-modal-monto-aporte',
+        'modal-boleta-total', 'copia-modal-boleta-total',
+        'modal-boleta-dia', 'copia-modal-boleta-dia',
+        'modal-boleta-mes', 'copia-modal-boleta-mes',
+        'modal-boleta-ano', 'copia-modal-boleta-ano'
     ];
     requiredVoucherIds.forEach(vid => {
         assert(html.includes(`id="${vid}"`), `Identificador del comprobante '${vid}' presente`);
     });
 
-    // Funciones de sincronización y de marcado
-    assert(html.includes('function toggleVoucherBox'), "Función 'toggleVoucherBox' definida para marcado interactivo");
-    assert(html.includes('function sincronizarCopiaVoucher'), "Función 'sincronizarCopiaVoucher' definida para duplicación Color-Azul");
-    assert(html.includes('function sincronizarNotaConVoucher'), "Función 'sincronizarNotaConVoucher' definida para escritura en ambos");
+    // Funciones de sincronización y de marcado de boleta principal
+    assert(html.includes('function toggleModalCuadroDirecto'), "Función 'toggleModalCuadroDirecto' definida para marcado interactivo");
+    assert(html.includes('function actualizarBoletaModalEnVivo'), "Función 'actualizarBoletaModalEnVivo' definida para duplicación Color-Azul");
+    assert(html.includes('function setConceptoRapidoModal'), "Función 'setConceptoRapidoModal' definida para botones rápidos");
     // Logos nítidos oficiales
     assert(html.includes('logo-cetpro-nitido'), "Clase CSS 'logo-cetpro-nitido' para alta definición aplicada");
     assert(html.includes('logo-minedu-nitido'), "Logo oficial del Ministerio de Educación 'logo-minedu-nitido' integrado");

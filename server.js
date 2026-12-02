@@ -6,6 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { exec } = require('node:child_process');
 
@@ -26,11 +27,18 @@ try {
 const isPkg = typeof process.pkg !== 'undefined';
 const ROOT_DIR = isPkg ? path.dirname(process.execPath) : __dirname;
 
-const PORT = process.env.PORT || 5000;
-const DB_PATH = path.join(ROOT_DIR, 'caja_institucional.db');
-const BACKUPS_DIR = path.join(ROOT_DIR, 'backups');
+// Soporte de Entorno DEMO aislado (--demo o DEMO_MODE=1) para pruebas de test y usuario
+const IS_DEMO = process.argv.includes('--demo') || process.env.DEMO_MODE === '1';
+const PORT = Number(process.env.PORT) || (IS_DEMO ? 5050 : 5000);
+const DATA_DIR = IS_DEMO ? path.join(ROOT_DIR, 'demo') : ROOT_DIR;
+const DB_FILENAME = IS_DEMO ? 'caja_demo.db' : 'caja_institucional.db';
+const DB_PATH = path.join(DATA_DIR, DB_FILENAME);
+const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const CIERRES_ANUALES_DIR = path.join(BACKUPS_DIR, 'cierres_anuales');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const EXCEL_FILENAME = IS_DEMO ? 'CEPRO_Control_DEMO_ACTUALIZADO.xlsx' : 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx';
+const EXCEL_PENDING_FILENAME = IS_DEMO ? 'CEPRO_Control_DEMO_PENDIENTE.xlsx' : 'CEPRO_Control_MICAELA_BASTIDAS_PENDIENTE.xlsx';
+const EXCEL_PATH = path.join(DATA_DIR, EXCEL_FILENAME);
 
 let HTML_FILE = path.join(ROOT_DIR, 'templates', 'index.html');
 if (!fs.existsSync(HTML_FILE)) {
@@ -38,6 +46,7 @@ if (!fs.existsSync(HTML_FILE)) {
 }
 
 // Asegurar directorios
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(BACKUPS_DIR)) fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 if (!fs.existsSync(CIERRES_ANUALES_DIR)) fs.mkdirSync(CIERRES_ANUALES_DIR, { recursive: true });
 if (!fs.existsSync(PUBLIC_DIR)) fs.mkdirSync(PUBLIC_DIR, { recursive: true });
@@ -50,8 +59,70 @@ process.on('unhandledRejection', (reason, promise) => {
     console.error('[UNHANDLED REJECTION]:', reason);
 });
 
-// Conexión a SQLite
+// Conexión a SQLite y Optimización de Alto Rendimiento (WAL, Memory Cache, Indexes)
 let db = new DatabaseSync(DB_PATH);
+
+function optimizarBaseDeDatos(targetDb) {
+    try {
+        targetDb.exec(`
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA cache_size = -64000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA mmap_size = 268435456;
+            PRAGMA foreign_keys = ON;
+
+            CREATE INDEX IF NOT EXISTS idx_mov_anio ON movimientos(anio);
+            CREATE INDEX IF NOT EXISTS idx_mov_fecha ON movimientos(fecha);
+            CREATE INDEX IF NOT EXISTS idx_mov_tipo_estado ON movimientos(tipo, estado);
+            CREATE INDEX IF NOT EXISTS idx_mov_comprobante ON movimientos(comprobante);
+            CREATE INDEX IF NOT EXISTS idx_mov_carrera ON movimientos(carrera);
+            CREATE INDEX IF NOT EXISTS idx_mov_nombre ON movimientos(nombre);
+            CREATE INDEX IF NOT EXISTS idx_est_dni ON estudiantes(dni);
+            CREATE INDEX IF NOT EXISTS idx_est_carrera ON estudiantes(carrera);
+            CREATE INDEX IF NOT EXISTS idx_est_grupo ON estudiantes(grupo);
+            CREATE INDEX IF NOT EXISTS idx_grupos_carrera ON grupos(carrera);
+            CREATE INDEX IF NOT EXISTS idx_doc_nombre ON docentes(nombre);
+        `);
+    } catch (e) {
+        console.warn('[OPTIMIZACIÓN DB] Advertencia aplicando pragmas/indices:', e.message);
+    }
+}
+optimizarBaseDeDatos(db);
+
+// Cache en memoria y compresión GZIP de la interfaz HTML para carga ultrarrápida
+let cachedHtmlContent = null;
+let cachedHtmlGzip = null;
+let lastHtmlMtime = 0;
+
+function obtenerHtmlOptimizado() {
+    try {
+        if (!fs.existsSync(HTML_FILE)) return null;
+        const stat = fs.statSync(HTML_FILE);
+        if (!cachedHtmlContent || stat.mtimeMs > lastHtmlMtime) {
+            cachedHtmlContent = fs.readFileSync(HTML_FILE, 'utf-8');
+            cachedHtmlGzip = zlib.gzipSync(Buffer.from(cachedHtmlContent, 'utf-8'), { level: 6 });
+            lastHtmlMtime = stat.mtimeMs;
+        }
+        return { raw: cachedHtmlContent, gzip: cachedHtmlGzip, mtime: lastHtmlMtime };
+    } catch (e) {
+        return null;
+    }
+}
+
+// Asegurar esquema base y auto-sembrar datos de prueba si es entorno Demo vacío
+let demoModule = null;
+try {
+    demoModule = require(path.join(__dirname, 'demo', 'seed_demo.js'));
+    demoModule.asegurarTablasBase(db);
+    if (IS_DEMO) {
+        demoModule.seedDemoDatabase(db, { reset: false });
+    }
+} catch (e) {
+    if (IS_DEMO) {
+        console.warn('[DEMO] No se pudo cargar módulo demo/seed_demo.js:', e.message);
+    }
+}
 
 // Helper para calcular hash criptográfico SHA-256 de seguridad
 function calcSHA256(filePath) {
@@ -149,6 +220,14 @@ function asegurarGestionAnios() {
         );
     }
 
+    // Comprobar si existe columna correlativo_inicio en anios_lectivos
+    const colsAnios = db.prepare("PRAGMA table_info(anios_lectivos)").all();
+    if (!colsAnios.some(c => c.name === 'correlativo_inicio')) {
+        try {
+            db.prepare("ALTER TABLE anios_lectivos ADD COLUMN correlativo_inicio TEXT DEFAULT '000001'").run();
+        } catch (e) {}
+    }
+
     // Configuración anio_activo
     const confAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
     if (!confAnio) {
@@ -156,6 +235,56 @@ function asegurarGestionAnios() {
     }
 }
 asegurarGestionAnios();
+
+// Helper único para calcular el próximo correlativo oficial de boleta por año lectivo
+function obtenerProximoCorrelativoAnio(anioTarget = null) {
+    const cfgAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
+    const anioStr = String(anioTarget || (cfgAnio ? cfgAnio.valor : '2026')).trim();
+    const anioInt = parseInt(anioStr, 10) || 2026;
+
+    const rowAnio = db.prepare("SELECT correlativo_inicio FROM anios_lectivos WHERE anio = ?").get(anioInt);
+    const cfgInicio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'correlativo_inicio'").get();
+    const rawInicio = (rowAnio && rowAnio.correlativo_inicio) ? rowAnio.correlativo_inicio : (cfgInicio ? cfgInicio.valor : (anioInt === 2026 ? '000601' : '000001'));
+    const inicioNum = parseInt(String(rawInicio).replace(/\D/g, ''), 10) || 1;
+    const inicioPadded = String(inicioNum).padStart(7, '0');
+
+    const rowMax = db.prepare(`
+        SELECT MAX(CAST(REPLACE(REPLACE(comprobante, 'N°', ''), ' ', '') AS INTEGER)) as max_nro
+        FROM movimientos
+        WHERE (anio = ? OR substr(fecha, 1, 4) = ?)
+          AND comprobante IS NOT NULL
+          AND comprobante != ''
+          AND comprobante NOT LIKE 'APER-%'
+    `).get(anioInt, anioStr);
+
+    const maxActual = (rowMax && rowMax.max_nro) ? Number(rowMax.max_nro) : 0;
+    const nextNro = Math.max(maxActual, inicioNum - 1) + 1;
+    const proximo = String(nextNro).padStart(7, '0');
+
+    return {
+        anio_activo: anioStr,
+        correlativo_inicio: inicioPadded,
+        inicio_numero: inicioNum,
+        max_actual: maxActual,
+        siguiente_numero: nextNro,
+        proximo_comprobante: proximo
+    };
+}
+
+// Helper único para localizar estudiante existente por DNI o nombre (evita duplicados continuantes)
+function buscarEstudianteExistente(nombre, dni) {
+    const dniClean = (dni || '').trim();
+    if (dniClean && dniClean.length >= 6) {
+        const byDni = db.prepare("SELECT * FROM estudiantes WHERE TRIM(COALESCE(dni, '')) = ? LIMIT 1").get(dniClean);
+        if (byDni) return byDni;
+    }
+    const nomClean = (nombre || '').trim();
+    if (nomClean) {
+        const byNom = db.prepare("SELECT * FROM estudiantes WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) LIMIT 1").get(nomClean);
+        if (byNom) return byNom;
+    }
+    return null;
+}
 
 // Inicializar tabla de carreras y especialidades técnicas
 function asegurarTablaCarreras() {
@@ -169,28 +298,32 @@ function asegurarTablaCarreras() {
         )
     `).run();
 
-    const carrerasEnUso = db.prepare(`
-        SELECT DISTINCT carrera FROM (
-            SELECT carrera FROM estudiantes WHERE carrera IS NOT NULL AND carrera != '' AND carrera != 'Sin Asignar (Pendiente)'
-            UNION
-            SELECT carrera FROM docentes WHERE carrera IS NOT NULL AND carrera != ''
-            UNION
-            SELECT carrera FROM movimientos WHERE carrera IS NOT NULL AND carrera != '' AND carrera != 'General'
-        )
-        ORDER BY carrera ASC
-    `).all();
+    const countCarreras = db.prepare("SELECT COUNT(*) as c FROM carreras").get().c;
+    if (countCarreras === 0) {
+        const carrerasEnUso = db.prepare(`
+            SELECT DISTINCT carrera FROM (
+                SELECT carrera FROM estudiantes WHERE carrera IS NOT NULL AND carrera != '' AND carrera != 'Sin Asignar (Pendiente)'
+                UNION
+                SELECT carrera FROM movimientos WHERE carrera IS NOT NULL AND carrera != '' AND carrera != 'General' AND carrera != 'Sin Asignar (Pendiente)' AND monto > 0
+            )
+            ORDER BY carrera ASC
+        `).all();
 
-    const stmt = db.prepare("INSERT OR IGNORE INTO carreras (nombre, codigo) VALUES (?, ?)");
-    let codeNum = 1;
-    for (const c of carrerasEnUso) {
-        const code = `ESP-${String(codeNum++).padStart(2, '0')}`;
-        stmt.run(c.carrera, code);
+        const stmt = db.prepare("INSERT OR IGNORE INTO carreras (nombre, codigo) VALUES (?, ?)");
+        let codeNum = 1;
+        for (const c of carrerasEnUso) {
+            const code = `ESP-${String(codeNum++).padStart(2, '0')}`;
+            stmt.run(c.carrera, code);
+        }
     }
+
+    // Garantizar que Dirección Institucional siempre exista y esté protegida
+    db.prepare("INSERT OR IGNORE INTO carreras (nombre, codigo, descripcion) VALUES ('Dirección Institucional', 'DIR-01', 'Dirección General e Institucional (Protegida)')").run();
 }
 asegurarTablaCarreras();
 
 // -------------------------------------------------------------
-// TABLAS PARA CONTROL DE DEUDORES Y TARIFAS DE MÓDULOS
+// TABLAS PARA CONTROL DE DEUDORES, TARIFAS Y PAPELERA DE SECCIONES
 // -------------------------------------------------------------
 function asegurarTablasDeudoresYTarifas() {
     db.prepare(`
@@ -223,6 +356,26 @@ function asegurarTablasDeudoresYTarifas() {
         )
     `).run();
 
+    // Papelera / Respaldo de Secciones Eliminadas (recuperar o eliminar para siempre)
+    db.prepare(`
+        CREATE TABLE IF NOT EXISTS secciones_eliminadas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            grupo_id_original INTEGER,
+            nombre TEXT NOT NULL,
+            carrera TEXT,
+            encargado TEXT,
+            turno TEXT,
+            horario TEXT,
+            aula_taller TEXT,
+            descripcion TEXT,
+            estudiantes_ids TEXT DEFAULT '[]',
+            eliminado_en DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    `).run();
+
+    // Solo existen Módulo I y Módulo II (eliminar cualquier residuo de Módulo III o IV)
+    db.prepare("DELETE FROM tarifas_modulos WHERE LOWER(modulo) LIKE '%iii%' OR LOWER(modulo) LIKE '%iv%' OR LOWER(modulo) LIKE '%módulo 3%' OR LOWER(modulo) LIKE '%módulo 4%' OR LOWER(modulo) LIKE '%modulo 3%' OR LOWER(modulo) LIKE '%modulo 4%'").run();
+
     const countTarifas = db.prepare('SELECT COUNT(*) as c FROM tarifas_modulos').get().c;
     if (countTarifas === 0) {
         const carreras = db.prepare("SELECT DISTINCT nombre FROM carreras WHERE nombre NOT LIKE '%Sin Asignar%'").all();
@@ -230,26 +383,76 @@ function asegurarTablasDeudoresYTarifas() {
         for (const c of carreras) {
             insertTarifa.run(c.nombre, 'Módulo I', 150.00, 'Costo oficial módulo 1');
             insertTarifa.run(c.nombre, 'Módulo II', 150.00, 'Costo oficial módulo 2');
-            insertTarifa.run(c.nombre, 'Módulo III', 150.00, 'Costo oficial módulo 3');
-            insertTarifa.run(c.nombre, 'Módulo IV', 150.00, 'Costo oficial módulo 4');
         }
         insertTarifa.run('General', 'Certificado Oficial', 50.00, 'Emisión de Certificado');
         insertTarifa.run('General', 'Constancia de Estudio', 20.00, 'Expedición de Constancia');
         insertTarifa.run('General', 'FUT', 10.00, 'Formulario Único de Trámite');
     }
+
+    // Asegurar que estudiantes permita registros según el Excel oficial sin restricción UNIQUE en nombre
+    try {
+        const sqlEst = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='estudiantes'").get();
+        if (sqlEst && sqlEst.sql && sqlEst.sql.includes('nombre TEXT NOT NULL UNIQUE')) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS estudiantes_temp_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    codigo TEXT,
+                    nombre TEXT NOT NULL,
+                    carrera TEXT NOT NULL,
+                    ciclo TEXT DEFAULT 'Ciclo I',
+                    email TEXT,
+                    telefono TEXT,
+                    estado_academico TEXT DEFAULT 'Activo',
+                    grupo TEXT DEFAULT 'General',
+                    dni TEXT,
+                    turno TEXT,
+                    notas TEXT DEFAULT ''
+                );
+                INSERT OR IGNORE INTO estudiantes_temp_new SELECT id, codigo, nombre, carrera, ciclo, email, telefono, estado_academico, grupo, dni, turno, notas FROM estudiantes;
+                DROP TABLE estudiantes;
+                ALTER TABLE estudiantes_temp_new RENAME TO estudiantes;
+            `);
+        }
+    } catch (e) {
+        console.warn('Advertencia migrando esquema de estudiantes:', e.message);
+    }
 }
 asegurarTablasDeudoresYTarifas();
 
 // -------------------------------------------------------------
-// SINCRONIZACIÓN AUTOMÁTICA CON EL EXCEL OFICIAL DEL USUARIO (23-OCT-_2026_INGRESO_100_.xlsx)
+// SINCRONIZACIÓN AUTOMÁTICA CON LOS EXCEL OFICIALES DEL USUARIO
 // -------------------------------------------------------------
-function sincronizarExcelUsuarioOficialCompleto() {
-    try {
-        const excelUserPath = path.join(ROOT_DIR, '23-OCT-_2026_INGRESO_100_.xlsx');
-        if (!fs.existsSync(excelUserPath)) return false;
+function formatearModuloParaExcel(concepto) {
+    const raw = (concepto || '').trim();
+    if (!raw) return 'MODULO  I';
+    const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    if ((norm.includes('MODULO 1') || norm.includes('MODULO I')) && (norm.includes('MODULO 2') || norm.includes('MODULO II') || norm.includes('Y 2') || norm.includes('Y II'))) {
+        return 'MODULO I Y II';
+    }
+    if (norm.includes('MODULO 2') || norm.includes('MODULO II')) return 'MODULO II';
+    if (norm.includes('MODULO 1') || norm.includes('MODULO I')) return 'MODULO  I';
+    if (norm.includes('CONSTANCIA')) return 'CONSTANCIA';
+    if (norm.includes('CERTIFICADO')) return 'CERTIFICADO';
+    if (norm.includes('FUT')) return 'FUT';
+    return raw.toUpperCase();
+}
 
-        const wb = XLSX.readFile(excelUserPath);
-        const movs = db.prepare("SELECT * FROM movimientos WHERE tipo = 'Ingreso' ORDER BY CAST(REPLACE(REPLACE(comprobante, 'N°', ''), ' ', '') AS INTEGER) ASC").all();
+function sincronizarExcelUsuarioOficialCompleto() {
+    if (IS_DEMO || !XLSX) return false; // En Modo Demo nunca tocar archivos Excel reales de producción
+    let anySynced = false;
+    try {
+        const movs = db.prepare(`
+            SELECT m.*,
+                   COALESCE(NULLIF(m.dni, ''), (SELECT e.dni FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.dni), '') IS NOT NULL LIMIT 1), '') as est_dni,
+                   COALESCE(
+                       (SELECT e.telefono FROM estudiantes e WHERE e.codigo = 'EST-' || printf('%06d', CAST(REPLACE(REPLACE(m.comprobante, 'N°', ''), ' ', '') AS INTEGER)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
+                       (SELECT e.telefono FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
+                       ''
+                   ) as est_tel
+            FROM movimientos m
+            WHERE m.tipo = 'Ingreso'
+            ORDER BY CAST(REPLACE(REPLACE(m.comprobante, 'N°', ''), ' ', '') AS INTEGER) ASC, m.id ASC
+        `).all();
 
         const progSheetMap = {
             'Corte y Ensamblaje': { sheet: 'CORTE ENSAMBL', prog: 'CORTE ENSAMBL..' },
@@ -265,65 +468,78 @@ function sincronizarExcelUsuarioOficialCompleto() {
             'Sin Asignar (Pendiente)': { sheet: 'SIN PROGRAMA', prog: 'SIN PROGRAMA' }
         };
 
-        const generalData = [
-            ['CETPRO "MICAELA BASTIDAS " 2026 INGRESOS RECURSOS PROPIOS'],
-            [],
-            [],
-            ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV. ']
+        const excelTargets = [
+            path.join(ROOT_DIR, '23-OCT-_2026_INGRESO_100_.xlsx'),
+            path.join(ROOT_DIR, '19-NOV-2026_INGRESO_RECURSOS_PROPIOS.xlsx')
         ];
 
-        const perSheetData = {};
-        for (const sName of Object.values(progSheetMap).map(x => x.sheet)) {
-            perSheetData[sName] = [
-                ['CETPRO "MICAELA BASTIDAS " 2026 INGRESOS RECURSOS PROPIOS'],
-                [],
-                [],
-                ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV. ']
-            ];
-        }
+        for (const excelUserPath of excelTargets) {
+            if (!fs.existsSync(excelUserPath)) continue;
+            try {
+                const wb = XLSX.readFile(excelUserPath);
+                const generalData = [
+                    ['CETPRO "MICAELA BASTIDAS " 2026 INGRESOS RECURSOS PROPIOS'],
+                    [],
+                    [],
+                    ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV. ']
+                ];
 
-        for (const m of movs) {
-            const nro = parseInt(m.comprobante, 10) || m.id;
-            let fecha = m.fecha;
-            let nom = m.nombre;
-            const mapping = progSheetMap[m.carrera] || { sheet: 'SIN PROGRAMA', prog: m.carrera || 'SIN PROGRAMA' };
-            let prog = mapping.prog;
+                const perSheetData = {};
+                for (const sName of Object.values(progSheetMap).map(x => x.sheet)) {
+                    perSheetData[sName] = [
+                        ['CETPRO "MICAELA BASTIDAS " 2026 INGRESOS RECURSOS PROPIOS'],
+                        [],
+                        [],
+                        ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV. ']
+                    ];
+                }
 
-            if (m.estado === 'Anulado') {
-                nom = nom.includes('ANULADO') ? nom : (nom + ' (ANULADO)');
-                prog = 'ANULADO';
+                for (const m of movs) {
+                    const nro = parseInt(String(m.comprobante || '').replace(/\D/g, ''), 10) || m.id;
+                    const fecha = m.fecha || '';
+                    let nom = m.nombre || '';
+                    const mapping = progSheetMap[m.carrera] || { sheet: 'SIN PROGRAMA', prog: (m.carrera || 'SIN PROGRAMA').toUpperCase() };
+                    let prog = mapping.prog;
+
+                    if (m.estado === 'Anulado') {
+                        nom = nom.includes('ANULADO') ? nom : (nom + ' (ANULADO)');
+                        prog = 'ANULADO';
+                    }
+                    const monto = m.monto || 0;
+                    const modulo = formatearModuloParaExcel(m.concepto);
+                    const turno = (m.turno || '').toUpperCase();
+                    const dni = m.est_dni || m.dni || '';
+                    const cel = m.est_tel || '';
+                    const obs = m.notas || '';
+
+                    const row = [nro, fecha, nom, prog, monto, modulo, turno, dni, cel, obs];
+                    generalData.push(row);
+
+                    const sName = mapping.sheet;
+                    if (perSheetData[sName]) {
+                        perSheetData[sName].push(row);
+                    }
+                }
+
+                const lastNro = movs.length > 0 ? (parseInt(String(movs[movs.length - 1].comprobante || '').replace(/\D/g, ''), 10) || 810) : 810;
+                for (let i = 1; i <= 10; i++) {
+                    generalData.push([lastNro + i, '', '', '', '', '', '', '', '', '']);
+                }
+
+                wb.Sheets['RECAUDOS  INGRESOS CETPRO MICAE'] = XLSX.utils.aoa_to_sheet(generalData);
+                for (const [sName, sRows] of Object.entries(perSheetData)) {
+                    if (wb.Sheets[sName]) {
+                        wb.Sheets[sName] = XLSX.utils.aoa_to_sheet(sRows);
+                    }
+                }
+
+                XLSX.writeFile(wb, excelUserPath);
+                anySynced = true;
+            } catch (fileErr) {
+                console.warn('[SINCRONIZAR EXCEL USUARIO]', path.basename(excelUserPath), fileErr.message);
             }
-            const monto = m.monto;
-            const modulo = m.concepto && m.concepto.toUpperCase().includes('MODULO') ? m.concepto : 'MODULO  I';
-            const turno = (m.turno || '').toUpperCase();
-            const dni = m.dni || '';
-            const cel = m.telefono || '';
-            const obs = m.notas || '';
-
-            const row = [nro, fecha, nom, prog, monto, modulo, turno, dni, cel, obs];
-            generalData.push(row);
-
-            const sName = mapping.sheet;
-            if (perSheetData[sName]) {
-                perSheetData[sName].push(row);
-            }
         }
-
-        const lastNro = movs.length > 0 ? (parseInt(movs[movs.length - 1].comprobante, 10) || 810) : 810;
-        for (let i = 1; i <= 10; i++) {
-            generalData.push([lastNro + i, '', '', '', '', '', '', '', '', '']);
-        }
-
-        wb.Sheets['RECAUDOS  INGRESOS CETPRO MICAE'] = XLSX.utils.aoa_to_sheet(generalData);
-
-        for (const [sName, sRows] of Object.entries(perSheetData)) {
-            if (wb.Sheets[sName]) {
-                wb.Sheets[sName] = XLSX.utils.aoa_to_sheet(sRows);
-            }
-        }
-
-        XLSX.writeFile(wb, excelUserPath);
-        return true;
+        return anySynced;
     } catch (e) {
         console.warn('[SINCRONIZAR EXCEL USUARIO] Error:', e.message);
         return false;
@@ -498,8 +714,16 @@ function generarLibroExcelActualizado() {
             COALESCE(NULLIF(e.carrera, ''), 'Sin Asignar (Pendiente)') as [Especialidad / Carrera],
             COALESCE(NULLIF(e.grupo, ''), 'Sin Asignar') as [Sección Asignada],
             e.ciclo as [Ciclo / Módulo],
-            COALESCE((SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pagado'), 0) as [Total Pagado (S/.)],
-            COALESCE((SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pendiente'), 0) as [Saldo Pendiente (S/.)],
+            COALESCE(
+                (SELECT m.monto FROM movimientos m WHERE e.codigo LIKE 'EST-%' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pagado' LIMIT 1),
+                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pagado'),
+                0
+            ) as [Total Pagado (S/.)],
+            COALESCE(
+                (SELECT m.monto FROM movimientos m WHERE e.codigo LIKE 'EST-%' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pendiente' LIMIT 1),
+                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pendiente'),
+                0
+            ) as [Saldo Pendiente (S/.)],
             e.estado_academico as [Estado Académico]
         FROM estudiantes e
         ORDER BY e.nombre ASC
@@ -568,11 +792,14 @@ function generarLibroExcelActualizado() {
             m.monto,
             m.concepto,
             m.turno,
-            e.dni,
-            e.telefono,
+            COALESCE(NULLIF(m.dni, ''), (SELECT e.dni FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.dni), '') IS NOT NULL LIMIT 1), '') as dni,
+            COALESCE(
+                (SELECT e.telefono FROM estudiantes e WHERE e.codigo = 'EST-' || printf('%06d', CAST(REPLACE(REPLACE(m.comprobante, 'N°', ''), ' ', '') AS INTEGER)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
+                (SELECT e.telefono FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
+                ''
+            ) as telefono,
             m.notas
         FROM movimientos m
-        LEFT JOIN estudiantes e ON LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre))
         WHERE m.tipo = 'Ingreso'
         ORDER BY CAST(REPLACE(m.comprobante, 'N°', '') AS INTEGER) ASC, m.id ASC
     `).all();
@@ -617,7 +844,7 @@ function guardarLibroExcelEnDisco() {
         const wb = generarLibroExcelActualizado();
         if (!wb || !XLSX) return null;
 
-        const outPath = path.join(ROOT_DIR, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
+        const outPath = EXCEL_PATH;
         
         try {
             XLSX.writeFile(wb, outPath);
@@ -642,7 +869,7 @@ function guardarLibroExcelEnDisco() {
             console.warn(`[CONCURRENCIA EXCEL] Archivo bloqueado o en uso (${fileErr.code || fileErr.message}). Guardando copia de contingencia y reintentando automáticamente en 3s...`);
             
             try {
-                const tempPath = path.join(ROOT_DIR, 'CEPRO_Control_MICAELA_BASTIDAS_PENDIENTE.xlsx');
+                const tempPath = path.join(DATA_DIR, EXCEL_PENDING_FILENAME);
                 XLSX.writeFile(wb, tempPath);
             } catch (e) {}
 
@@ -660,6 +887,317 @@ function guardarLibroExcelEnDisco() {
         console.error('Error al generar o guardar Excel en disco:', err);
     }
     return null;
+}
+
+// =====================================================================
+// RECONCILIACIÓN E HIDRATACIÓN DESDE BASE REAL DE EXCEL (RECURSOS PROPIOS)
+// =====================================================================
+function reconciliarSistemaConExcelOficial(customExcelPath) {
+    if (!XLSX) throw new Error('Módulo XLSX no disponible');
+    const excelFile = customExcelPath || path.join(ROOT_DIR, '19-NOV-2026_INGRESO_RECURSOS_PROPIOS.xlsx');
+    if (!fs.existsSync(excelFile)) {
+        throw new Error('Archivo Excel oficial de Recursos Propios no encontrado en: ' + excelFile);
+    }
+    const wb = XLSX.readFile(excelFile);
+    const ws = wb.Sheets['RECAUDOS  INGRESOS CETPRO MICAE'];
+    if (!ws) {
+        throw new Error("No se encontró la hoja oficial 'RECAUDOS  INGRESOS CETPRO MICAE' en " + path.basename(excelFile));
+    }
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1 });
+
+    function parseExcelDate(val) {
+        if (val === undefined || val === null || val === '' || val === 'N/A' || val === 'null') return 'N/A';
+        if (typeof val === 'number') {
+            const d = XLSX.SSF.parse_date_code(val);
+            if (d) {
+                const m = String(d.m).padStart(2, '0');
+                const day = String(d.d).padStart(2, '0');
+                return `${d.y}-${m}-${day}`;
+            }
+        }
+        const s = String(val).trim();
+        if (s.includes('//')) {
+            const parts = s.split('//');
+            const day = parts[0].split('/')[0].padStart(2, '0');
+            const mon = (parts[0].split('/')[1] || '').padStart(2, '0');
+            const yr = parts[1];
+            return `${yr}-${mon}-${day}`;
+        }
+        if (s.includes('/')) {
+            const parts = s.split('/');
+            if (parts.length === 3 && parts[2].length === 4) {
+                return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+            }
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        return s || 'N/A';
+    }
+
+    function cleanStudentName(raw) {
+        if (!raw) return '';
+        let s = raw.trim();
+        if (s === 'ANULADO' || s === 'NO EXISTE BOLETA' || s === 'SIN REGISTRO (EN BLANCO)') return s;
+        if (s.includes('Hilasaca Colqueh.Yuly Noemi')) return 'Yuly Noemi Hilasaca Colquehuanca';
+        if (s.includes('CABRERA L Naleli Lisbeth Cabrera L.')) return 'Nayeli Lisbeth Cabrera Larico';
+        if (s.includes('Apaza,Nory Yoselin')) return 'Nory Yoselin Pomari Apaza';
+        if (s.includes('Rios Quinto Vilca Chino')) return 'Rios Quinto Vilca Chino';
+        if (s.includes('Jhon Lincol Laura Ojeda')) return 'Jhon Lincol Laura Ojeda';
+        if (s.includes('Alan Ronald Hanasi Morales')) return 'Alan Ronald Hanasi Morales';
+        if (s.includes('Juana Lidia Ponce Mamanchura')) return 'Juana Lidia Ponce Mamanchura';
+        if (s.includes('Magda Chuahuara Cordova')) return 'Magda Chuahuara Cordova';
+
+        if (s.includes(',')) {
+            const parts = s.split(',');
+            const ape = parts[0].trim();
+            const nom = parts.slice(1).join(' ').trim();
+            return `${nom} ${ape}`.replace(/\s+/g, ' ');
+        }
+        return s.replace(/\s+/g, ' ');
+    }
+
+    function mapProgramaToCarrera(prog) {
+        if (!prog) return 'Sin Asignar (Pendiente)';
+        const p = prog.toUpperCase().trim();
+        if (p.includes('MOTOS')) return 'Mecánica de Motos';
+        if (p.includes('COMPUTACION') || p.includes('INFORMATICA')) return 'Computación e Informática';
+        if (p.includes('CORTE') || p.includes('ENSAMBL')) return 'Corte y Ensamblaje';
+        if (p.includes('PELUQUERIA') || p.includes('BARBERIA')) return 'Peluquería y Barbería';
+        if (p.includes('CARPINTERIA') || p.includes('METALICA')) return 'Carpintería Metálica';
+        if (p.includes('AUTOMOTORIZ') || p.includes('AUTOMOTRIZ')) return 'Mecánica Automotriz';
+        if (p.includes('ELECTRONICA') || p.includes('ELECTRICIDAD') || p.includes('ELECTRICOS')) return 'Electricidad y Electrónica';
+        if (p.includes('CONVENIO')) return 'General';
+        return 'Sin Asignar (Pendiente)';
+    }
+
+    function mapConcepto(prog, mod) {
+        const p = (prog || '').toUpperCase();
+        const m = (mod || '').toUpperCase();
+        if (p.includes('CONVENIO')) return 'Convenio Interinstitucional';
+        if (m.includes('CETIFICADO') || m.includes('CERTIFICADO')) return 'Certificado Modular';
+        if (p.includes('TITULACION') || m.includes('TITULO')) return 'Titulación';
+        if (m.includes('MODULO  II') || m.includes('MODULO II') || m.includes('MODULO 2')) return 'Módulo II';
+        if (m.includes('MODULO  I-II') || m.includes('MODULO I-II') || m.includes('I Y') || m.includes('1 Y 2')) return 'Módulo I y Módulo 2';
+        if (m.includes('MODULO') || m.includes('MOD')) return 'Módulo I';
+        return 'Matrícula';
+    }
+
+    function assignDocente(carrera, turno, observ) {
+        const o = (observ || '').toUpperCase();
+        if (o.includes('CARMEN')) return 'Carmen Y. Vilca Puma';
+        const t = (turno || '').toUpperCase();
+        if (carrera === 'Mecánica de Motos') return 'Aníbal Bruno Maquera Gil';
+        if (carrera === 'Peluquería y Barbería') {
+            if (t.includes('NOCHE')) return 'Fidela Gutierrez Loza';
+            if (t.includes('TARDE')) return 'María Azucena Ccolla Villanueva';
+            return 'Alejandrina Ayna Cabrera';
+        }
+        if (carrera === 'Corte y Ensamblaje') {
+            if (t.includes('NOCHE')) return 'Teófilo Larico Canahuire';
+            if (t.includes('TARDE')) return 'René Prudencio Chura Mamani';
+            return 'Liz Elvira Flores Llano';
+        }
+        if (carrera === 'Computación e Informática') return 'Magda Chura Coaquipa';
+        if (carrera === 'Carpintería Metálica') return 'Cesáreo Julio Ccosi Quenaya';
+        if (carrera === 'Mecánica Automotriz') return 'Edgar Velasquez Vilca';
+        if (carrera === 'Electricidad y Electrónica') return 'Serafín Huanca Castro';
+        return 'Eloy Valerio Paredes Feliciano';
+    }
+
+    function assignGrupo(carrera, turno) {
+        if (!carrera || carrera === 'Anulado') return 'Anulado';
+        if (carrera === 'General') return 'General';
+        if (carrera === 'Mecánica de Motos') return 'Mecánica de Motos - Turno Mañana';
+        if (carrera === 'Mecánica Automotriz') return 'Mecánica Automotriz - Turno Tarde';
+        if (carrera === 'Electricidad y Electrónica') return 'Electricidad y Electrónica - Turno Tarde';
+        if (carrera === 'Carpintería Metálica') return 'Carpintería Metálica - Turno Tarde';
+        const t = (turno || '').toLowerCase();
+        let tStr = 'Mañana';
+        if (t.includes('tarde')) tStr = 'Tarde';
+        else if (t.includes('noche')) tStr = 'Noche';
+        else if (t.includes('virtual')) tStr = 'Virtual';
+        else if (t.includes('sábado') || t.includes('sabado')) tStr = 'Sábado';
+        return `${carrera} - Turno ${tStr}`;
+    }
+
+    const recs = [];
+    for (let i = 4; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r || r[0] === undefined || r[0] === null || r[0] === '') continue;
+        const num = parseInt(r[0], 10);
+        if (isNaN(num)) continue;
+
+        const nombreRaw = r[2] ? String(r[2]).trim() : '';
+        if (!nombreRaw) continue; // Omitir talonarios futuros en blanco sin emitir
+
+        const progRaw = r[3] ? String(r[3]).trim() : '';
+        const montoRaw = r[4];
+        const modRaw = r[5] ? String(r[5]).trim() : '';
+        const turnoRaw = r[6] ? String(r[6]).trim() : 'Mañana';
+        const dniRaw = r[7] !== undefined && r[7] !== null ? String(r[7]).trim() : '';
+        const celRaw = r[8] !== undefined && r[8] !== null ? String(r[8]).trim() : '';
+        const obsRaw = r[9] ? String(r[9]).trim() : '';
+
+        const isAnulado = nombreRaw.toUpperCase().includes('ANULADO') ||
+                          progRaw.toUpperCase().includes('ANULADO') ||
+                          modRaw.toUpperCase().includes('ANULADO') ||
+                          ['ANULADO', 'NO EXISTE BOLETA', 'SIN REGISTRO (EN BLANCO)'].includes(nombreRaw.toUpperCase());
+        const cleanNom = isAnulado ? nombreRaw : cleanStudentName(nombreRaw);
+        const carrera = isAnulado ? 'Anulado' : mapProgramaToCarrera(progRaw);
+        const estado = isAnulado ? 'Anulado' : 'Pagado';
+        const monto = isAnulado ? 0 : (parseFloat(montoRaw) || 0);
+        const fecha = parseExcelDate(r[1]);
+        const concepto = isAnulado ? 'Anulado' : mapConcepto(progRaw, modRaw);
+        const comprobante = String(num).padStart(7, '0');
+        const encargado = isAnulado ? 'N/A' : assignDocente(carrera, turnoRaw, obsRaw);
+        const grupo = isAnulado ? 'Anulado' : assignGrupo(carrera, turnoRaw);
+        const rol = isAnulado ? 'Anulado' : (nombreRaw.toUpperCase().includes('POLITECNICO') ? 'Institución' : 'Estudiante');
+
+        recs.push({
+            num,
+            comprobante,
+            fecha,
+            nombre: cleanNom,
+            carrera,
+            concepto,
+            monto,
+            turno: turnoRaw,
+            dni: dniRaw,
+            cel: celRaw,
+            obs: obsRaw,
+            encargado,
+            grupo,
+            isAnulado,
+            estado,
+            rol,
+            modRaw
+        });
+    }
+
+    // Completar fechas faltantes ('N/A' o vacías) interpolando el punto medio entre la fecha anterior y siguiente
+    for (let idx = 0; idx < recs.length; idx++) {
+        if (!recs[idx].fecha || recs[idx].fecha === 'N/A' || !/^\d{4}-\d{2}-\d{2}$/.test(recs[idx].fecha)) {
+            let prevF = null;
+            for (let p = idx - 1; p >= 0; p--) {
+                if (recs[p].fecha && /^\d{4}-\d{2}-\d{2}$/.test(recs[p].fecha)) { prevF = recs[p].fecha; break; }
+            }
+            let nextF = null;
+            for (let n = idx + 1; n < recs.length; n++) {
+                if (recs[n].fecha && /^\d{4}-\d{2}-\d{2}$/.test(recs[n].fecha)) { nextF = recs[n].fecha; break; }
+            }
+            if (prevF && nextF) {
+                const t1 = new Date(prevF + 'T12:00:00Z').getTime();
+                const t2 = new Date(nextF + 'T12:00:00Z').getTime();
+                const mid = new Date(Math.round((t1 + t2) / 2));
+                recs[idx].fecha = mid.toISOString().slice(0, 10);
+            } else {
+                recs[idx].fecha = prevF || nextF || '2026-01-01';
+            }
+        }
+    }
+
+    const updateMov = db.prepare(`
+        UPDATE movimientos SET
+            fecha = ?, nombre = ?, carrera = ?, concepto = ?, monto = ?,
+            monto_total = ?, monto_abonado = ?, metodo_pago = 'Efectivo',
+            notas = ?, grupo = ?, encargado = ?, dni = ?, turno = ?, anio = 2026,
+            estado = ?, rol = ?
+        WHERE comprobante = ?
+    `);
+
+    const insertMov = db.prepare(`
+        INSERT INTO movimientos (
+            fecha, tipo, estado, rol, nombre, carrera, concepto, monto,
+            monto_total, monto_abonado, metodo_pago, comprobante, notas,
+            created_at, grupo, encargado, dni, turno, anio
+        ) VALUES (
+            ?, 'Ingreso', ?, ?, ?, ?, ?, ?,
+            ?, ?, 'Efectivo', ?, ?,
+            datetime('now', 'localtime'), ?, ?, ?, ?, 2026
+        )
+    `);
+
+    const comprobantesInExcel = new Set(recs.map(r => r.comprobante));
+
+    for (const r of recs) {
+        const exists = db.prepare('SELECT id FROM movimientos WHERE comprobante = ?').get(r.comprobante);
+        const notas = r.isAnulado ? 'Anulado' : (r.obs ? (r.concepto ? `${r.concepto} - ${r.obs}` : r.obs) : r.concepto);
+        if (exists) {
+            updateMov.run(
+                r.fecha, r.nombre, r.carrera, r.concepto, r.monto,
+                r.monto, r.monto, notas, r.grupo, r.encargado, r.dni, r.turno,
+                r.estado, r.rol,
+                r.comprobante
+            );
+        } else {
+            insertMov.run(
+                r.fecha, r.estado, r.rol, r.nombre, r.carrera, r.concepto, r.monto,
+                r.monto, r.monto, r.comprobante, notas,
+                r.grupo, r.encargado, r.dni, r.turno
+            );
+        }
+    }
+
+    // Depurar cualquier movimiento que no esté presente en el Excel oficial
+    const allDbMovs = db.prepare('SELECT id, comprobante FROM movimientos').all();
+    let cleanedMovs = 0;
+    for (const m of allDbMovs) {
+        if (!comprobantesInExcel.has(m.comprobante)) {
+            db.prepare('DELETE FROM movimientos WHERE id = ?').run(m.id);
+            cleanedMovs++;
+        }
+    }
+
+    // Sincronizar padrón oficial de estudiantes directamente desde la base real del Excel
+    // Cada registro de estudiante del Excel se refleja directamente como tal
+    const estValidos = recs.filter(r => !r.isAnulado && r.rol === 'Estudiante');
+    db.prepare('DELETE FROM estudiantes').run();
+    const insertEst = db.prepare(`
+        INSERT INTO estudiantes (
+            codigo, nombre, carrera, ciclo, email, telefono, estado_academico, grupo, dni, turno, notas
+        ) VALUES (?, ?, ?, 'Ciclo I', '', ?, 'Activo', ?, ?, ?, ?)
+    `);
+
+    for (const st of estValidos) {
+        const codEst = `EST-${String(st.num).padStart(6, '0')}`;
+        const notaEst = st.modRaw || st.obs || st.concepto;
+        insertEst.run(
+            codEst,
+            st.nombre,
+            st.carrera,
+            st.cel,
+            st.grupo,
+            st.dni,
+            st.turno,
+            notaEst
+        );
+    }
+
+    // Actualizar Año 2026
+    const totalRecaudado = recs.reduce((a, b) => a + b.monto, 0);
+    const estCount = db.prepare('SELECT COUNT(*) as c FROM estudiantes').get().c;
+    db.prepare(`
+        UPDATE anios_lectivos SET
+            estado = 'ACTIVO',
+            saldo_inicial = 0.0,
+            saldo_final = ?,
+            total_ingresos = ?,
+            total_egresos = 0.0,
+            total_movimientos = ?,
+            total_estudiantes = ?
+        WHERE anio = 2026
+    `).run(totalRecaudado, totalRecaudado, recs.length, estCount);
+
+    guardarLibroExcelEnDisco();
+
+    return {
+        success: true,
+        archivoFuente: path.basename(excelFile),
+        comprobantes: recs.length,
+        totalRecaudado,
+        movimientosDepurados: cleanedMovs,
+        estudiantes: estCount,
+        message: `Sincronización exitosa con la base real del Excel: ${recs.length} comprobantes verificados (S/. ${totalRecaudado.toFixed(2)}).`
+    };
 }
 
 // Inicializar Excel en disco al arrancar
@@ -722,20 +1260,20 @@ function ejecutarCierreAnual(anio, notas = '') {
     if (!fs.existsSync(CIERRES_ANUALES_DIR)) fs.mkdirSync(CIERRES_ANUALES_DIR, { recursive: true });
 
     // 3. Crear snapshot inalterable de Base de Datos para el Cierre
-    const dbCierreName = `caja_institucional_${anioNum}_CIERRE_OFICIAL.db`;
+    const dbCierreName = `${IS_DEMO ? 'caja_demo' : 'caja_institucional'}_${anioNum}_CIERRE_OFICIAL.db`;
     const dbCierrePath = path.join(CIERRES_ANUALES_DIR, dbCierreName);
     fs.copyFileSync(DB_PATH, dbCierrePath);
     const dbHash = calcSHA256(dbCierrePath);
     fs.writeFileSync(`${dbCierrePath}.sha256`, `${dbHash} *${dbCierreName}\nFecha: ${ahora.toISOString()}\nSeguridad: SHA-256 Verificado`);
 
     // 4. Crear snapshot de Excel Oficial para el Cierre
-    const excelCierreName = `CEPRO_Control_MICAELA_BASTIDAS_${anioNum}_CIERRE_OFICIAL.xlsx`;
+    const excelCierreName = `${IS_DEMO ? 'CEPRO_Control_DEMO' : 'CEPRO_Control_MICAELA_BASTIDAS'}_${anioNum}_CIERRE_OFICIAL.xlsx`;
     const excelCierrePath = path.join(CIERRES_ANUALES_DIR, excelCierreName);
     const wb = generarLibroExcelActualizado();
     if (wb && XLSX) {
         XLSX.writeFile(wb, excelCierrePath);
     } else {
-        const currentExcel = path.join(ROOT_DIR, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
+        const currentExcel = EXCEL_PATH;
         if (fs.existsSync(currentExcel)) fs.copyFileSync(currentExcel, excelCierrePath);
     }
     const excelHash = fs.existsSync(excelCierrePath) ? calcSHA256(excelCierrePath) : null;
@@ -867,14 +1405,18 @@ function ejecutarAperturaAnio(nuevoAnio, opciones = {}) {
         saldoATransferir = (rowAnt && rowAnt.saldo > 0) ? rowAnt.saldo : 0;
     }
 
+    const inicioRaw = String(opciones.correlativo_inicio || '000001').replace(/\D/g, '') || '1';
+    const correlativoInicio = inicioRaw.padStart(6, '0');
+
     // Registrar o actualizar año en anios_lectivos
     db.prepare(`
-        INSERT INTO anios_lectivos (anio, estado, fecha_apertura, saldo_inicial, saldo_final, total_ingresos, total_egresos, total_estudiantes, total_movimientos, notas)
-        VALUES (?, 'ACTIVO', ?, ?, ?, ?, 0, 0, 0, ?)
+        INSERT INTO anios_lectivos (anio, estado, fecha_apertura, saldo_inicial, saldo_final, total_ingresos, total_egresos, total_estudiantes, total_movimientos, correlativo_inicio, notas)
+        VALUES (?, 'ACTIVO', ?, ?, ?, ?, 0, 0, 0, ?, ?)
         ON CONFLICT(anio) DO UPDATE SET
             estado = 'ACTIVO',
             fecha_apertura = excluded.fecha_apertura,
             saldo_inicial = excluded.saldo_inicial,
+            correlativo_inicio = excluded.correlativo_inicio,
             notas = excluded.notas
     `).run(
         anioNum,
@@ -882,11 +1424,13 @@ function ejecutarAperturaAnio(nuevoAnio, opciones = {}) {
         saldoATransferir,
         saldoATransferir,
         saldoATransferir,
+        correlativoInicio,
         opciones.notas || `Apertura del Año Lectivo y Fiscal ${anioNum}`
     );
 
-    // Actualizar configuración institucional para reflejar año activo
+    // Actualizar configuración institucional para reflejar año activo y su correlativo inicial
     db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('anio_activo', ?)").run(String(anioNum));
+    db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('correlativo_inicio', ?)").run(correlativoInicio);
 
     // Si se transfiere saldo, registrar movimiento inicial de apertura en caja
     let movAperturaId = null;
@@ -912,8 +1456,11 @@ function ejecutarAperturaAnio(nuevoAnio, opciones = {}) {
         }
     }
 
-    guardarLibroExcelEnDisco();
-    generarRespaldoCompleto('Apertura_Anio_' + anioNum);
+    try {
+        generarRespaldoCompleto('Apertura_Anio_' + anioNum);
+    } catch (bkpErr) {
+        console.warn('Advertencia generando respaldo en apertura de año:', bkpErr.message);
+    }
 
     return {
         success: true,
@@ -1080,9 +1627,29 @@ const server = http.createServer(async (req, res) => {
         // 2. RUTA PRINCIPAL: SERVIR LA INTERFAZ WEB HTML
         // -------------------------------------------------------------
         if (pathname === '/' && method === 'GET') {
-            if (fs.existsSync(HTML_FILE)) {
-                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end(fs.readFileSync(HTML_FILE, 'utf-8'));
+            const htmlData = obtenerHtmlOptimizado();
+            if (htmlData) {
+                const acceptEncoding = (req.headers['accept-encoding'] || '').toLowerCase();
+                if (acceptEncoding.includes('gzip')) {
+                    res.writeHead(200, {
+                        'Content-Type': 'text/html; charset=utf-8',
+                        'Content-Encoding': 'gzip',
+                        'Vary': 'Accept-Encoding',
+                        'Cache-Control': 'no-cache',
+                        'X-Content-Type-Options': 'nosniff',
+                        'X-Frame-Options': 'SAMEORIGIN'
+                    });
+                    res.end(htmlData.gzip);
+                } else {
+                    res.writeHead(200, {
+                        'Content-Type': 'text/html; charset=utf-8',
+                        'Vary': 'Accept-Encoding',
+                        'Cache-Control': 'no-cache',
+                        'X-Content-Type-Options': 'nosniff',
+                        'X-Frame-Options': 'SAMEORIGIN'
+                    });
+                    res.end(htmlData.raw);
+                }
             } else {
                 res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
                 res.end('Archivo index.html no encontrado.');
@@ -1406,10 +1973,12 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         FROM movimientos WHERE anio = ? OR substr(fecha, 1, 4) = ?
                     `).get(r.anio, String(r.anio));
 
-                    const cantEst = db.prepare(`
-                        SELECT COUNT(DISTINCT nombre) as c FROM movimientos 
-                        WHERE (anio = ? OR substr(fecha, 1, 4) = ?) AND rol = 'Estudiante'
-                    `).get(r.anio, String(r.anio)).c || (r.anio == 2026 ? 213 : 0);
+                    const cantEst = r.anio == 2026
+                        ? (db.prepare("SELECT COUNT(*) as c FROM estudiantes").get().c || 0)
+                        : (db.prepare(`
+                            SELECT COUNT(DISTINCT COALESCE(NULLIF(TRIM(dni), ''), LOWER(TRIM(nombre)))) as c FROM movimientos 
+                            WHERE (anio = ? OR substr(fecha, 1, 4) = ?) AND rol = 'Estudiante'
+                        `).get(r.anio, String(r.anio)).c || 0);
 
                     return {
                         ...r,
@@ -1490,6 +2059,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 }
                 const result = ejecutarAperturaAnio(body.anio, {
                     transferir_saldo: !!body.transferir_saldo,
+                    correlativo_inicio: body.correlativo_inicio || '000001',
                     notas: body.notas || ''
                 });
                 sendJSON(res, result);
@@ -1506,11 +2076,21 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             try {
                 const body = await parseBody(req);
                 const anio = String(body.anio || '2026').trim();
+                const anioInt = parseInt(anio, 10) || 2026;
                 db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('anio_activo', ?)").run(anio);
+
+                // Sincronizar correlativo inicial correspondiente a ese año
+                const rowAnio = db.prepare("SELECT correlativo_inicio FROM anios_lectivos WHERE anio = ?").get(anioInt);
+                const corrAnio = (rowAnio && rowAnio.correlativo_inicio) ? rowAnio.correlativo_inicio : (anioInt === 2026 ? '000601' : '000001');
+                db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('correlativo_inicio', ?)").run(corrAnio);
+                const prox = obtenerProximoCorrelativoAnio(anioInt);
+
                 sendJSON(res, {
                     success: true,
                     anio_activo: anio,
-                    mensaje: `Año lectivo ${anio} seleccionado como año activo del sistema.`
+                    correlativo_inicio: corrAnio,
+                    proximo_comprobante: prox.proximo_comprobante,
+                    mensaje: `Año lectivo ${anio} seleccionado como año activo del sistema (Boleta inicia en ${corrAnio}).`
                 });
                 return;
             } catch (err) {
@@ -1748,8 +2328,9 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         COALESCE(SUM(CASE WHEN tipo = 'Ingreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as ing,
                         COALESCE(SUM(CASE WHEN tipo = 'Egreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as egr
                     FROM movimientos 
-                    WHERE strftime('%Y', fecha) = ? AND strftime('%m', fecha) = ?
-                `).get(yearStr, mStr);
+                    WHERE (strftime('%Y', fecha) = ? AND strftime('%m', fecha) = ?)
+                       OR (? = '10' AND anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = ''))
+                `).get(yearStr, mStr, mStr, Number(yearStr));
 
                 const ing = rowM ? rowM.ing : 0;
                 const egr = rowM ? rowM.egr : 0;
@@ -1790,17 +2371,17 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 res.writeHead(200, {
                     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     'Content-Length': buf.length,
-                    'Content-Disposition': 'attachment; filename="CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx"'
+                    'Content-Disposition': `attachment; filename="${EXCEL_FILENAME}"`
                 });
                 res.end(buf);
                 return;
             }
 
-            let excelPath = path.join(ROOT_DIR, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
-            if (!fs.existsSync(excelPath)) {
+            let excelPath = EXCEL_PATH;
+            if (!fs.existsSync(excelPath) && !IS_DEMO) {
                 excelPath = path.join(ROOT_DIR, 'archivos_historicos_excel', 'CEPRO_Control_MICAELA_BASTIDAS_LLENO-5.xlsm');
             }
-            if (!fs.existsSync(excelPath)) {
+            if (!fs.existsSync(excelPath) && !IS_DEMO) {
                 excelPath = path.join(__dirname, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
             }
             if (fs.existsSync(excelPath)) {
@@ -2004,7 +2585,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 const totalGrp = db.prepare('SELECT count(*) as c FROM grupos').get().c;
                 const totalCarr = db.prepare('SELECT count(*) as c FROM carreras').get().c;
 
-                const excelPath = path.join(__dirname, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
+                const excelPath = EXCEL_PATH;
                 const excelExists = fs.existsSync(excelPath);
                 let excelStats = { existe: excelExists, hojas: [] };
                 if (excelExists) {
@@ -2013,7 +2594,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     excelStats.estudiantesCount = wb.Sheets['ESTUDIANTES'] ? XLSX.utils.sheet_to_json(wb.Sheets['ESTUDIANTES']).length : 0;
                 }
 
-                const backupsDir = path.join(__dirname, 'backups');
+                const backupsDir = BACKUPS_DIR;
                 let backupCount = 0;
                 if (fs.existsSync(backupsDir)) {
                     backupCount = fs.readdirSync(backupsDir).filter(f => f.endsWith('.db')).length;
@@ -2059,7 +2640,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 const totalGrup = db.prepare("SELECT COUNT(*) as c FROM grupos").get().c;
                 const totalIngresos = db.prepare("SELECT COALESCE(SUM(monto), 0) as s FROM movimientos WHERE tipo = 'Ingreso' AND estado = 'Pagado'").get().s;
                 
-                const excelPath = path.join(ROOT_DIR, 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx');
+                const excelPath = EXCEL_PATH;
                 const excelExists = fs.existsSync(excelPath);
                 let excelSize = 0;
                 let excelMtime = null;
@@ -2070,11 +2651,12 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 }
 
                 const backupFiles = fs.existsSync(BACKUPS_DIR) ? fs.readdirSync(BACKUPS_DIR).filter(f => f.endsWith('.db')) : [];
-                const dbPath = path.join(ROOT_DIR, 'caja_institucional.db');
+                const dbPath = DB_PATH;
                 const dbHash = fs.existsSync(dbPath) ? calcSHA256(dbPath) : null;
 
                 sendJSON(res, {
                     ok: true,
+                    is_demo: IS_DEMO,
                     timestamp: new Date().toISOString(),
                     sqlite: {
                         estado: (integrityRow && integrityRow.integrity_check === 'ok') ? 'OPTIMO' : 'REVISAR',
@@ -2090,7 +2672,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         total_recaudado: totalIngresos
                     },
                     excel: {
-                        ruta: 'CEPRO_Control_MICAELA_BASTIDAS_ACTUALIZADO.xlsx',
+                        ruta: EXCEL_FILENAME,
                         existe: excelExists,
                         tamano_bytes: excelSize,
                         ultima_modificacion: excelMtime,
@@ -2099,11 +2681,47 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     },
                     respaldos: {
                         total_snapshots: backupFiles.length,
-                        carpeta: 'backups/'
+                        carpeta: IS_DEMO ? 'demo/backups/' : 'backups/'
                     }
                 });
             } catch (err) {
                 sendJSON(res, { ok: false, error: err.message }, 500);
+            }
+            return;
+        }
+
+        // -------------------------------------------------------------
+        // ENDPOINTS EXCLUSIVOS DE ENTORNO DEMO (ESTADO Y RESET SEGURO)
+        // -------------------------------------------------------------
+        if (pathname === '/api/demo/estado' && method === 'GET') {
+            sendJSON(res, {
+                is_demo: IS_DEMO,
+                port: PORT,
+                data_dir: IS_DEMO ? 'demo/' : './',
+                db_file: DB_FILENAME,
+                excel_file: EXCEL_FILENAME
+            });
+            return;
+        }
+
+        if (pathname === '/api/demo/reset' && method === 'POST') {
+            if (!IS_DEMO) {
+                sendJSON(res, { success: false, error: 'Operación bloqueada: /api/demo/reset solo está permitido en MODO DEMO.' }, 403);
+                return;
+            }
+            try {
+                if (!demoModule) {
+                    demoModule = require(path.join(__dirname, 'demo', 'seed_demo.js'));
+                }
+                const summary = demoModule.seedDemoDatabase(db, { reset: true });
+                guardarLibroExcelEnDisco();
+                sendJSON(res, {
+                    success: true,
+                    message: 'Entorno DEMO reiniciado con éxito a sus datos ficticios iniciales.',
+                    summary
+                });
+            } catch (err) {
+                sendJSON(res, { success: false, error: err.message }, 500);
             }
             return;
         }
@@ -2192,15 +2810,15 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const yearStr = parsedUrl.searchParams.get('year') || String(hoy.getFullYear());
             const monthStr = String(hoy.getMonth() + 1).padStart(2, '0');
 
-            const ingRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Ingreso' AND estado = 'Pagado' AND strftime('%Y', fecha) = ?").get(yearStr);
+            const ingRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Ingreso' AND estado = 'Pagado' AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))").get(yearStr, Number(yearStr));
             const totalIngresos = ingRow ? ingRow.total : 0;
 
-            const egrRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Egreso' AND estado = 'Pagado' AND strftime('%Y', fecha) = ?").get(yearStr);
+            const egrRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Egreso' AND estado = 'Pagado' AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))").get(yearStr, Number(yearStr));
             const totalEgresos = egrRow ? egrRow.total : 0;
 
             const saldoActual = totalIngresos - totalEgresos;
 
-            const deudasRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Ingreso' AND estado = 'Pendiente' AND rol = 'Estudiante'").get();
+            const deudasRow = db.prepare("SELECT COALESCE(SUM(monto), 0) as total FROM movimientos WHERE tipo = 'Ingreso' AND estado = 'Pendiente' AND rol = 'Estudiante' AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))").get(yearStr, Number(yearStr));
             const totalDeudas = deudasRow ? deudasRow.total : 0;
 
             const estMetrics = db.prepare(`
@@ -2208,10 +2826,12 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     COUNT(CASE WHEN monto_abonado > 0 AND estado = 'Pendiente' THEN 1 END) as faltan_completar,
                     COUNT(CASE WHEN (monto_abonado = 0 OR monto_abonado IS NULL) AND estado = 'Pendiente' THEN 1 END) as deben_todo,
                     COALESCE(SUM(CASE WHEN monto_abonado > 0 AND estado = 'Pendiente' THEN monto_abonado ELSE 0 END), 0) as total_ya_abonado
-                FROM movimientos WHERE rol = 'Estudiante'
-            `).get();
+                FROM movimientos WHERE rol = 'Estudiante' AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))
+            `).get(yearStr, Number(yearStr));
 
-            const totalEstRow = db.prepare("SELECT COUNT(*) as c FROM estudiantes").get();
+            const totalEstRow = (yearStr === '2026')
+                ? db.prepare("SELECT COUNT(*) as c FROM estudiantes").get()
+                : db.prepare("SELECT COUNT(*) as c FROM movimientos WHERE (strftime('%Y', fecha) = ? OR anio = ?) AND rol = 'Estudiante' AND estado != 'Anulado'").get(yearStr, Number(yearStr));
             const totalAlumnos = totalEstRow ? totalEstRow.c : 0;
 
             const mesRow = db.prepare(`
@@ -2242,8 +2862,9 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         COALESCE(SUM(CASE WHEN tipo = 'Egreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as egr,
                         COUNT(CASE WHEN estado = 'Pagado' THEN 1 END) as total_movs
                     FROM movimientos 
-                    WHERE strftime('%Y', fecha) = ? AND strftime('%m', fecha) = ?
-                `).get(yearStr, mStr);
+                    WHERE (strftime('%Y', fecha) = ? AND strftime('%m', fecha) = ?)
+                       OR (? = '10' AND anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = ''))
+                `).get(yearStr, mStr, mStr, Number(yearStr));
 
                 const ingVal = rowM ? Math.round(rowM.ing * 100) / 100 : 0;
                 const egrVal = rowM ? Math.round(rowM.egr * 100) / 100 : 0;
@@ -2286,8 +2907,8 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 SELECT 
                     COALESCE(SUM(CASE WHEN tipo = 'Egreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as egresos_doc,
                     COALESCE(SUM(CASE WHEN tipo = 'Ingreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as ingresos_doc
-                FROM movimientos WHERE rol = 'Docente'
-            `).get();
+                FROM movimientos WHERE rol = 'Docente' AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))
+            `).get(yearStr, Number(yearStr));
 
             const salidasDoc = docRow ? docRow.egresos_doc : 0;
             const entradasDoc = docRow ? docRow.ingresos_doc : 0;
@@ -2299,9 +2920,10 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                        COALESCE(SUM(CASE WHEN tipo = 'Ingreso' AND estado = 'Pendiente' THEN monto ELSE 0 END), 0) as total_deuda
                 FROM movimientos 
                 WHERE carrera != '' AND carrera != 'General'
+                  AND (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))
                 GROUP BY carrera
                 ORDER BY total_ingreso DESC
-            `).all();
+            `).all(yearStr, Number(yearStr));
 
             const metodosRows = db.prepare(`
                 SELECT COALESCE(metodo_pago, 'Efectivo') as metodo,
@@ -2309,9 +2931,9 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                        COALESCE(SUM(CASE WHEN tipo = 'Egreso' AND estado = 'Pagado' THEN monto ELSE 0 END), 0) as total_egreso,
                        COUNT(CASE WHEN estado = 'Pagado' THEN 1 END) as count
                 FROM movimientos 
-                WHERE strftime('%Y', fecha) = ?
+                WHERE (strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = '')))
                 GROUP BY metodo_pago
-            `).all(yearStr);
+            `).all(yearStr, Number(yearStr));
 
             let efectivoIng = 0, efectivoEgr = 0, efectivoCount = 0;
             let yapeIng = 0, yapeEgr = 0, yapeCount = 0;
@@ -2337,9 +2959,10 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const ultimosMovs = db.prepare(`
                 SELECT id, fecha, tipo, estado, rol, nombre, carrera, concepto, monto, metodo_pago, comprobante, grupo
                 FROM movimientos
+                WHERE strftime('%Y', fecha) = ? OR (anio = ? AND (fecha = 'N/A' OR fecha IS NULL OR fecha = ''))
                 ORDER BY id DESC
                 LIMIT 6
-            `).all();
+            `).all(yearStr, Number(yearStr));
 
             sendJSON(res, {
                 total_ingresos: Math.round(totalIngresos * 100) / 100,
@@ -2390,12 +3013,10 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         // 6. API: MOVIMIENTOS DE CAJA (GET, POST, DELETE)
         // -------------------------------------------------------------
         if (pathname === '/api/movimientos/proximo-comprobante' && method === 'GET') {
-            const rowMax = db.prepare("SELECT MAX(CAST(REPLACE(REPLACE(comprobante, 'N°', ''), ' ', '') AS INTEGER)) as max_nro FROM movimientos WHERE comprobante IS NOT NULL").get();
-            const nextNro = ((rowMax && rowMax.max_nro) ? rowMax.max_nro : 810) + 1;
-            const proximo = String(nextNro).padStart(7, '0');
+            const anioParam = parsedUrl.searchParams.get('anio');
+            const infoProx = obtenerProximoCorrelativoAnio(anioParam);
             sendJSON(res, {
-                proximo_comprobante: proximo,
-                siguiente_numero: nextNro,
+                ...infoProx,
                 total_movimientos: db.prepare("SELECT count(*) as c FROM movimientos").get().c
             });
             return;
@@ -2409,7 +3030,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const encargado = parsedUrl.searchParams.get('encargado');
             const estado = parsedUrl.searchParams.get('estado');
             const anio = parsedUrl.searchParams.get('anio');
-            const search = (parsedUrl.searchParams.get('search') || '').toLowerCase();
+            const search = (parsedUrl.searchParams.get('search') || parsedUrl.searchParams.get('q') || '').toLowerCase();
 
             let query = "SELECT * FROM movimientos WHERE 1=1";
             const params = [];
@@ -2461,16 +3082,17 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const metodo = data.metodo_pago || 'Efectivo';
             const vencimiento = data.fecha_vencimiento || '';
             let comprobante = (data.comprobante || '').trim();
-            const rowMax = db.prepare("SELECT MAX(CAST(REPLACE(REPLACE(comprobante, 'N°', ''), ' ', '') AS INTEGER)) as max_nro FROM movimientos WHERE comprobante IS NOT NULL").get();
-            const nextNro = ((rowMax && rowMax.max_nro) ? rowMax.max_nro : 807) + 1;
-            if (!comprobante && tipo === 'Ingreso') {
-                comprobante = String(nextNro).padStart(7, '0');
-            }
             const notas = data.notas || '';
             let dni = (data.dni || '').trim();
             let turno = (data.turno || '').trim();
             let telefono = (data.telefono || data.celular || '').trim();
-            const anioMov = data.anio ? parseInt(data.anio, 10) : (parseInt(fecha.slice(0, 4), 10) || 2026);
+            const cfgAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
+            const anioMov = data.anio ? parseInt(data.anio, 10) : (parseInt(fecha.slice(0, 4), 10) || parseInt(cfgAnio ? cfgAnio.valor : '2026', 10) || 2026);
+            const infoProx = obtenerProximoCorrelativoAnio(anioMov);
+            const nextNro = infoProx.siguiente_numero;
+            if (!comprobante && tipo === 'Ingreso') {
+                comprobante = infoProx.proximo_comprobante;
+            }
 
             if (rol === 'Docente' && nombre) {
                 const exist = db.prepare("SELECT id FROM docentes WHERE LOWER(nombre) = LOWER(?)").get(nombre);
@@ -2481,7 +3103,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
 
             let estudianteId = null;
             if (rol === 'Estudiante' && nombre) {
-                const exist = db.prepare("SELECT * FROM estudiantes WHERE LOWER(nombre) = LOWER(?)").get(nombre);
+                const exist = buscarEstudianteExistente(nombre, dni);
                 if (exist) {
                     estudianteId = exist.id;
                     if (!dni && exist.dni) dni = exist.dni;
@@ -2524,7 +3146,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             }
 
             // Actualizar libro Excel en disco inmediatamente y generar respaldo seguro
-            guardarLibroExcelEnDisco();
+            const excelPathWritten = guardarLibroExcelEnDisco();
             generarRespaldoCompleto('Auto_Mov_' + newId);
 
             sendJSON(res, { 
@@ -2537,7 +3159,8 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 estudiante_guardado: true,
                 estudiante_id: estudianteId,
                 anio: anioMov,
-                message: "Movimiento y datos del estudiante guardados con éxito en la base de datos y Excel" 
+                excel_sincronizado: Boolean(excelPathWritten),
+                message: "Movimiento y datos guardados con éxito en la base de datos y sincronizados en Excel" 
             });
             return;
         }
@@ -2642,7 +3265,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         // 6.3 API: CALENDARIZACIÓN DE INGRESOS Y NUEVOS ESTUDIANTES POR DÍA
         // =============================================================
         if (pathname === '/api/estudiantes/calendarizacion' && method === 'GET') {
-            // Agrupar movimientos de ingreso por fecha
+            // Agrupar movimientos de ingreso por fecha válida ISO (excluyendo 'N/A' para no romper mini-calendario)
             const resumenPorDia = db.prepare(`
                 SELECT 
                     fecha,
@@ -2650,7 +3273,11 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     COUNT(*) as total_recibos,
                     SUM(monto) as total_monto
                 FROM movimientos
-                WHERE LOWER(tipo) = 'ingreso' AND fecha IS NOT NULL AND fecha != ''
+                WHERE LOWER(tipo) = 'ingreso'
+                  AND fecha IS NOT NULL
+                  AND fecha != ''
+                  AND UPPER(TRIM(fecha)) != 'N/A'
+                  AND fecha LIKE '____-__-__'
                 GROUP BY fecha
                 ORDER BY fecha DESC
             `).all();
@@ -2702,13 +3329,13 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const grupoFinal = grupo || (carreraFinal + ' - Turno ' + turnoFinal);
             const notasFinal = (notas || '').trim();
 
-            // 1. Obtener siguiente número correlativo de comprobante
-            const rowMax = db.prepare("SELECT MAX(CAST(REPLACE(REPLACE(comprobante, 'N°', ''), ' ', '') AS INTEGER)) as max_nro FROM movimientos WHERE comprobante IS NOT NULL").get();
-            const nextNro = ((rowMax && rowMax.max_nro) ? rowMax.max_nro : 807) + 1;
-            const correlativoStr = String(nextNro).padStart(7, '0');
+            const anioRecibo = parseInt(fechaEmision.slice(0, 4), 10) || 2026;
+            const infoProx = obtenerProximoCorrelativoAnio(anioRecibo);
+            const nextNro = infoProx.siguiente_numero;
+            const correlativoStr = infoProx.proximo_comprobante;
 
-            // 2. Insertar o actualizar estudiante en tabla 'estudiantes'
-            let estExistente = db.prepare("SELECT * FROM estudiantes WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))").get(nombreTrim);
+            // 2. Insertar o actualizar estudiante en tabla 'estudiantes' (por DNI o nombre)
+            let estExistente = buscarEstudianteExistente(nombreTrim, dni);
             let estId = null;
 
             if (!estExistente) {
@@ -2731,7 +3358,6 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
 
             // 3. Insertar movimiento de ingreso en 'movimientos'
             const encargadoDocente = (data.docente || data.encargado || '').trim();
-            const anioRecibo = parseInt(fechaEmision.slice(0, 4), 10) || 2026;
             const infoMov = db.prepare(`
                 INSERT INTO movimientos (fecha, tipo, estado, rol, nombre, carrera, concepto, monto, monto_total, monto_abonado, metodo_pago, comprobante, notas, grupo, dni, turno, encargado, anio)
                 VALUES (?, 'Ingreso', 'Pagado', 'Estudiante', ?, ?, ?, ?, ?, ?, 'Efectivo', ?, ?, ?, ?, ?, ?, ?)
@@ -2921,15 +3547,93 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             return;
         }
 
+        // Papelera / Respaldo de Secciones Eliminadas
+        if (pathname === '/api/grupos/papelera' && method === 'GET') {
+            try {
+                const rows = db.prepare("SELECT * FROM secciones_eliminadas ORDER BY eliminado_en DESC, id DESC").all();
+                const items = rows.map(r => {
+                    let estIds = [];
+                    try { estIds = JSON.parse(r.estudiantes_ids || '[]'); } catch(e) {}
+                    return {
+                        ...r,
+                        cantidad_estudiantes: Array.isArray(estIds) ? estIds.length : 0
+                    };
+                });
+                sendJSON(res, items);
+            } catch (err) {
+                sendJSON(res, { error: err.message }, 500);
+            }
+            return;
+        }
+
+        if (pathname.match(/^\/api\/grupos\/papelera\/(\d+)\/recuperar$/) && method === 'POST') {
+            const trashId = parseInt(pathname.split('/')[4], 10);
+            const item = db.prepare("SELECT * FROM secciones_eliminadas WHERE id = ?").get(trashId);
+            if (!item) {
+                sendJSON(res, { error: "Respaldo de sección no encontrado" }, 404);
+                return;
+            }
+            try {
+                let nombreRestaurar = item.nombre;
+                const yaExiste = db.prepare("SELECT id FROM grupos WHERE LOWER(nombre) = LOWER(?)").get(nombreRestaurar);
+                if (yaExiste) {
+                    nombreRestaurar = `${item.nombre} (Recuperada)`;
+                }
+                const info = db.prepare(`
+                    INSERT INTO grupos (nombre, carrera, encargado, turno, horario, aula_taller, descripcion)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                `).run(nombreRestaurar, item.carrera || 'General', item.encargado || 'Por Asignar', item.turno || 'Mañana', item.horario || '', item.aula_taller || '', item.descripcion || '');
+
+                let estIds = [];
+                try { estIds = JSON.parse(item.estudiantes_ids || '[]'); } catch(e) {}
+                if (Array.isArray(estIds) && estIds.length > 0) {
+                    const updEst = db.prepare("UPDATE estudiantes SET grupo = ? WHERE id = ? AND (grupo = 'General' OR grupo IS NULL OR grupo = '')");
+                    for (const eid of estIds) {
+                        updEst.run(nombreRestaurar, eid);
+                    }
+                }
+
+                db.prepare("DELETE FROM secciones_eliminadas WHERE id = ?").run(trashId);
+                guardarLibroExcelEnDisco();
+                generarRespaldoCompleto('Recuperado_Grupo_' + info.lastInsertRowid);
+                sendJSON(res, {
+                    success: true,
+                    id: Number(info.lastInsertRowid),
+                    message: `Sección "${nombreRestaurar}" recuperada con éxito${estIds.length ? ` (${estIds.length} estudiantes vinculados)` : ''}.`
+                });
+            } catch (err) {
+                sendJSON(res, { error: "No se pudo recuperar la sección: " + err.message }, 500);
+            }
+            return;
+        }
+
+        if (pathname.match(/^\/api\/grupos\/papelera\/(\d+)$/) && method === 'DELETE') {
+            const trashId = parseInt(pathname.split('/')[4], 10);
+            const item = db.prepare("SELECT * FROM secciones_eliminadas WHERE id = ?").get(trashId);
+            if (!item) {
+                sendJSON(res, { error: "Respaldo de sección no encontrado" }, 404);
+                return;
+            }
+            db.prepare("DELETE FROM secciones_eliminadas WHERE id = ?").run(trashId);
+            sendJSON(res, { success: true, message: `Sección "${item.nombre}" eliminada permanentemente.` });
+            return;
+        }
+
         if (pathname.startsWith('/api/grupos/') && method === 'DELETE') {
             const grupoId = parseInt(pathname.split('/')[3], 10);
-            const grupo = db.prepare("SELECT nombre FROM grupos WHERE id = ?").get(grupoId);
+            const grupo = db.prepare("SELECT * FROM grupos WHERE id = ?").get(grupoId);
             if (grupo) {
+                const estIds = db.prepare("SELECT id FROM estudiantes WHERE grupo = ?").all(grupo.nombre).map(e => e.id);
+                db.prepare(`
+                    INSERT INTO secciones_eliminadas (grupo_id_original, nombre, carrera, encargado, turno, horario, aula_taller, descripcion, estudiantes_ids)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `).run(grupo.id, grupo.nombre, grupo.carrera || '', grupo.encargado || '', grupo.turno || '', grupo.horario || '', grupo.aula_taller || '', grupo.descripcion || '', JSON.stringify(estIds));
+
                 db.prepare("UPDATE estudiantes SET grupo = 'General' WHERE grupo = ?").run(grupo.nombre);
                 db.prepare("DELETE FROM grupos WHERE id = ?").run(grupoId);
                 guardarLibroExcelEnDisco();
                 generarRespaldoCompleto('Eliminado_Grupo_' + grupoId);
-                sendJSON(res, { success: true, message: `Grupo "${grupo.nombre}" eliminado exitosamente` });
+                sendJSON(res, { success: true, message: `Sección "${grupo.nombre}" movida al respaldo (puedes recuperarla o eliminarla para siempre).` });
             } else {
                 sendJSON(res, { error: "Grupo no encontrado" }, 404);
             }
@@ -2973,7 +3677,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         if (pathname === '/api/estudiantes' && method === 'GET') {
             const carrera = parsedUrl.searchParams.get('carrera');
             const estadoFiltro = parsedUrl.searchParams.get('estado');
-            const search = (parsedUrl.searchParams.get('search') || '').toLowerCase();
+            const search = (parsedUrl.searchParams.get('search') || parsedUrl.searchParams.get('q') || '').toLowerCase();
 
             let qEst = "SELECT * FROM estudiantes WHERE 1=1";
             const pEst = [];
@@ -2992,15 +3696,73 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const estudiantes = db.prepare(qEst).all(...pEst);
             const resultados = [];
 
+            // Optimización de alto rendimiento: Precarga masiva en memoria O(1) por DNI y Nombre
+            const todosMovs = db.prepare(`
+                SELECT id, fecha, tipo, estado, concepto, monto, monto_total, monto_abonado, 
+                       metodo_pago, fecha_vencimiento, comprobante, notas, dni, carrera, turno,
+                       julianday(fecha_vencimiento) - julianday(date('now')) as dias_restantes,
+                       LOWER(TRIM(nombre)) as nom_est,
+                       TRIM(COALESCE(dni, '')) as dni_est
+                FROM movimientos
+                WHERE rol = 'Estudiante'
+                ORDER BY id DESC
+            `).all();
+
+            const movsPorAlumno = new Map();
+            const movsPorDni = new Map();
+            for (const m of todosMovs) {
+                if (!movsPorAlumno.has(m.nom_est)) movsPorAlumno.set(m.nom_est, []);
+                movsPorAlumno.get(m.nom_est).push(m);
+                if (m.dni_est && m.dni_est.length >= 6) {
+                    if (!movsPorDni.has(m.dni_est)) movsPorDni.set(m.dni_est, []);
+                    movsPorDni.get(m.dni_est).push(m);
+                }
+            }
+
+            const abonosPorMov = new Map();
+            try {
+                const abonosList = db.prepare("SELECT movimiento_id, fecha, monto, comprobante FROM abonos").all();
+                for (const ab of abonosList) {
+                    if (!abonosPorMov.has(ab.movimiento_id)) abonosPorMov.set(ab.movimiento_id, []);
+                    abonosPorMov.get(ab.movimiento_id).push(ab);
+                }
+            } catch (e) {}
+
+            const countPorNombre = new Map();
+            const countPorDni = new Map();
+            for (const e of estudiantes) {
+                const nk = (e.nombre || '').toLowerCase().trim();
+                countPorNombre.set(nk, (countPorNombre.get(nk) || 0) + 1);
+                const dk = (e.dni || '').trim();
+                if (dk.length >= 6) countPorDni.set(dk, (countPorDni.get(dk) || 0) + 1);
+            }
+
             for (const est of estudiantes) {
-                const movs = db.prepare(`
-                    SELECT id, fecha, tipo, estado, concepto, monto, monto_total, monto_abonado, 
-                           metodo_pago, fecha_vencimiento, comprobante, notas,
-                           julianday(fecha_vencimiento) - julianday(date('now')) as dias_restantes
-                    FROM movimientos
-                    WHERE LOWER(nombre) = LOWER(?) AND rol = 'Estudiante'
-                    ORDER BY fecha_vencimiento ASC, id DESC
-                `).all(est.nombre);
+                const seenMovIds = new Set();
+                const allMatchedMovs = [];
+                const dniEstClean = (est.dni || '').trim();
+                if (dniEstClean && dniEstClean.length >= 6 && movsPorDni.has(dniEstClean)) {
+                    for (const m of movsPorDni.get(dniEstClean)) {
+                        if (!seenMovIds.has(m.id)) { seenMovIds.add(m.id); allMatchedMovs.push(m); }
+                    }
+                }
+                const byNomList = movsPorAlumno.get((est.nombre || '').toLowerCase().trim()) || [];
+                for (const m of byNomList) {
+                    if (!seenMovIds.has(m.id)) { seenMovIds.add(m.id); allMatchedMovs.push(m); }
+                }
+                allMatchedMovs.sort((a, b) => b.id - a.id);
+
+                // Si el estudiante tiene múltiples filas en la tabla estudiantes (nombre o DNI repetido en Excel),
+                // vincular cada fila estrictamente con su boleta correspondiente para evitar duplicar montos.
+                const nomKey = (est.nombre || '').toLowerCase().trim();
+                const matchCod = String(est.codigo || '').match(/^EST-0*(\d+)$/i);
+                const compExacto = matchCod ? matchCod[1].padStart(7, '0') : null;
+                const tieneMultiplesFilasEnEstudiantes = (countPorNombre.get(nomKey) || 0) > 1 || (dniEstClean.length >= 6 && (countPorDni.get(dniEstClean) || 0) > 1);
+                let movs = allMatchedMovs;
+                if (tieneMultiplesFilasEnEstudiantes && compExacto) {
+                    const exacto = allMatchedMovs.filter(m => String(m.comprobante || '').replace(/\D/g, '').padStart(7, '0') === compExacto);
+                    if (exacto.length > 0) movs = exacto;
+                }
 
                 let totalComprometido = 0;
                 let totalPagado = 0;
@@ -3009,11 +3771,29 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 const conceptosPendientes = [];
                 let diasMinimos = 999;
                 let ultimoComprobante = null;
+                let ultimaNotaRecibo = '';
+                let totalRecibosPagados = 0;
+                const listaRecibos = [];
                 const pagosPorMes = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 0 };
 
                 for (const m of movs) {
                     if (m.comprobante && !ultimoComprobante) {
                         ultimoComprobante = m.comprobante;
+                    }
+                    if (m.notas && !ultimaNotaRecibo) {
+                        ultimaNotaRecibo = m.notas;
+                    }
+                    if (m.tipo === 'Ingreso' && m.estado === 'Pagado') {
+                        totalRecibosPagados++;
+                        listaRecibos.push({
+                            id: m.id,
+                            comprobante: m.comprobante,
+                            fecha: m.fecha,
+                            concepto: m.concepto,
+                            monto: m.monto,
+                            carrera: m.carrera,
+                            notas: m.notas
+                        });
                     }
                     const mTotal = m.monto_total || m.monto;
                     const mAbonado = m.monto_abonado || 0;
@@ -3028,7 +3808,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         // Registrar pagos parciales / abonos en su mes correspondiente
                         if (mAbonado > 0) {
                             try {
-                                const abonosList = db.prepare("SELECT fecha, monto, comprobante FROM abonos WHERE movimiento_id = ?").all(m.id);
+                                const abonosList = abonosPorMov.get(m.id) || [];
                                 if (abonosList.length > 0) {
                                     for (const ab of abonosList) {
                                         if (ab.fecha) {
@@ -3141,10 +3921,14 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     msgUrgencia = `En plazo (${diasMinimos} días)`;
                 }
 
+                const esContinuante = totalRecibosPagados > 1;
+
                 if (estadoFiltro === 'pendiente') {
                     const esSinAsignar = !est.carrera || est.carrera.trim() === '' || est.carrera === 'Sin Asignar' || est.carrera.includes('Pendiente');
                     const tieneDeuda = saldoPendiente > 0 || (est.notas && (est.notas.toLowerCase().includes('debe') || est.notas.toLowerCase().includes('cuenta')));
                     if (!tieneDeuda && !esSinAsignar && estadoFinanciero === 'al_dia') continue;
+                } else if (estadoFiltro === 'continuantes') {
+                    if (!esContinuante) continue;
                 } else if (estadoFiltro === 'anulado') {
                     continue;
                 } else if (estadoFiltro && estadoFinanciero !== estadoFiltro) {
@@ -3163,7 +3947,10 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     email: est.email || `${est.nombre.toLowerCase().replace(/ /g, '.')}@institucion.edu`,
                     telefono: est.telefono || 'No registrado',
                     turno: est.turno || 'Mañana',
-                    notas: est.notas || '',
+                    notas: ultimaNotaRecibo || est.notas || '',
+                    total_recibos: totalRecibosPagados,
+                    es_continuante: esContinuante,
+                    lista_recibos: listaRecibos,
                     total_comprometido: Math.round(totalComprometido * 100) / 100,
                     total_pagado: Math.round(totalPagado * 100) / 100,
                     saldo_pendiente: Math.round(saldoPendiente * 100) / 100,
@@ -3244,12 +4031,11 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             }
 
             const movimientos = db.prepare(`
-                SELECT id, fecha, tipo, estado, concepto, monto, monto_total, monto_abonado, 
-                       metodo_pago, fecha_vencimiento, comprobante, notas,
+                SELECT *,
                        julianday(fecha_vencimiento) - julianday(date('now')) as dias_restantes
                 FROM movimientos 
                 WHERE LOWER(nombre) = LOWER(?) AND rol = 'Estudiante'
-                ORDER BY estado DESC, fecha_vencimiento ASC
+                ORDER BY id DESC
             `).all(est.nombre);
 
             const abonosDirectos = db.prepare(`
@@ -3348,6 +4134,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 VALUES (?, 'Ingreso', 'Pagado', 'Estudiante', ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
             `).run(hoyStr, mov.nombre, mov.carrera, conceptoCaja, montoAbono, montoAbono, montoAbono, metodo, comp || `ABO-${Date.now().toString().slice(-6)}`, `Ingreso real a caja por concepto de abono a cuota #${movId}`);
 
+            guardarLibroExcelEnDisco();
             sendJSON(res, {
                 success: true,
                 message: `Abono de S/. ${montoAbono.toFixed(2)} registrado con éxito. ${nuevoSaldo === 0 ? '¡La cuota ha quedado 100% completada!' : `Saldo restante por completar: S/. ${nuevoSaldo.toFixed(2)}`}`,
@@ -3442,10 +4229,67 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             return;
         }
 
+        // Endpoint para actualización completa y guardado de datos en disco (SQLite WAL + Excel + Backup + Balances)
+        if (pathname === '/api/sistema/actualizar-todo' && (method === 'POST' || method === 'GET')) {
+            try {
+                // 1. Flush SQLite WAL a disco
+                try { db.prepare("PRAGMA wal_checkpoint(PASSIVE)").run(); } catch (walErr) {}
+
+                // 2. Guardar y sincronizar libro Excel completo en disco
+                const excelEscrito = guardarLibroExcelEnDisco();
+
+                // 3. Crear snapshot de respaldo automático
+                let bkp = null;
+                try { bkp = generarRespaldoCompleto('Actualizacion_Manual'); } catch (bkpErr) {}
+
+                // 4. Calcular métricas actualizadas consolidadas
+                const stats = db.prepare(`
+                    SELECT 
+                        SUM(CASE WHEN tipo='Ingreso' AND estado='Pagado' THEN monto ELSE 0 END) as ingresos,
+                        SUM(CASE WHEN tipo='Egreso' AND estado='Pagado' THEN monto ELSE 0 END) as egresos,
+                        COUNT(*) as total_movimientos
+                    FROM movimientos
+                `).get();
+                const totalEst = db.prepare("SELECT COUNT(*) as c FROM estudiantes").get().c;
+                const totalDoc = db.prepare("SELECT COUNT(*) as c FROM docentes").get().c;
+                const balanceTotal = (stats.ingresos || 0) - (stats.egresos || 0);
+
+                sendJSON(res, {
+                    success: true,
+                    mensaje: "Sistema, base de datos y Excel guardados y actualizados exitosamente en disco.",
+                    timestamp: new Date().toISOString(),
+                    excel_path: excelEscrito,
+                    respaldo: bkp ? bkp.dbFile : null,
+                    balance: balanceTotal,
+                    total_ingresos: stats.ingresos || 0,
+                    total_egresos: stats.egresos || 0,
+                    total_movimientos: stats.total_movimientos || 0,
+                    total_estudiantes: totalEst,
+                    total_docentes: totalDoc
+                });
+                return;
+            } catch (err) {
+                console.error("Error al actualizar y guardar sistema:", err);
+                sendJSON(res, { error: "Error al actualizar sistema: " + err.message }, 500);
+                return;
+            }
+        }
+
         // Endpoint para sincronización explícita de Excel
         if (pathname === '/api/sistema/sincronizar-excel' && (method === 'POST' || method === 'GET')) {
             guardarLibroExcelEnDisco();
             sendJSON(res, { success: true, message: "Libro Excel sincronizado con éxito desde SQLite" });
+            return;
+        }
+
+        // Endpoint para reconciliación e hidratación desde la base real de Excel (Recursos Propios)
+        if ((pathname === '/api/sistema/reconciliar-excel-real' || pathname === '/api/sistema/importar-excel-real') && (method === 'POST' || method === 'GET')) {
+            try {
+                const resultado = reconciliarSistemaConExcelOficial();
+                sendJSON(res, resultado);
+            } catch (err) {
+                sendJSON(res, { error: "Error al reconciliar sistema con Excel oficial: " + err.message }, 500);
+            }
             return;
         }
 
@@ -3653,6 +4497,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 WHERE id = ?
             `).run(saldo, mTotal, metodo, hoyStr, hoyStr, movId);
 
+            guardarLibroExcelEnDisco();
             sendJSON(res, { success: true, message: "Deuda liquidada al 100% e ingresada a la caja exitosamente" });
             return;
         }
@@ -3717,13 +4562,14 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     WHERE id = ?
                 `).run(nombre, carrera, especialidad, telefono, email, docId);
 
-                // Si cambió el nombre del docente, actualizar en grupos asignados
+                // Si cambió el nombre del docente, actualizar en grupos y movimientos asignados
                 if (oldDoc.nombre !== nombre) {
                     db.prepare("UPDATE grupos SET encargado = ? WHERE encargado = ?").run(nombre, oldDoc.nombre);
                     db.prepare("UPDATE movimientos SET encargado = ? WHERE encargado = ?").run(nombre, oldDoc.nombre);
                 }
 
-                sendJSON(res, { success: true, message: "Docente actualizado exitosamente" });
+                guardarLibroExcelEnDisco();
+                sendJSON(res, { success: true, message: "Docente actualizado exitosamente y sincronizado con Excel" });
             } catch (err) {
                 sendJSON(res, { error: "Error al actualizar docente: " + err.message }, 500);
             }
@@ -3793,19 +4639,40 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         // 10. API: CONFIGURACIÓN INSTITUCIONAL, SEDES Y FACTURACIÓN
         // -------------------------------------------------------------
         if (pathname === '/api/configuracion' && method === 'GET') {
-            sendJSON(res, obtenerConfiguracion());
+            const cfg = obtenerConfiguracion();
+            const prox = obtenerProximoCorrelativoAnio(cfg.anio_activo || '2026');
+            sendJSON(res, {
+                ...cfg,
+                anio_activo: prox.anio_activo,
+                correlativo_inicio: prox.correlativo_inicio,
+                proximo_comprobante: prox.proximo_comprobante
+            });
             return;
         }
 
         if (pathname === '/api/configuracion' && method === 'POST') {
             const data = await parseBody(req);
             guardarConfiguracion(data);
+            if (data.correlativo_inicio) {
+                const cfgAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
+                const anioInt = parseInt(data.anio_activo || (cfgAnio ? cfgAnio.valor : '2026'), 10) || 2026;
+                const corrClean = String(data.correlativo_inicio).replace(/\D/g, '') || '1';
+                const corrPad = corrClean.padStart(6, '0');
+                db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('correlativo_inicio', ?)").run(corrPad);
+                db.prepare("UPDATE anios_lectivos SET correlativo_inicio = ? WHERE anio = ?").run(corrPad, anioInt);
+            }
             guardarLibroExcelEnDisco();
             generarRespaldoCompleto('Config_Actualizada');
+            const cfgOut = obtenerConfiguracion();
+            const prox = obtenerProximoCorrelativoAnio(cfgOut.anio_activo || '2026');
             sendJSON(res, {
                 success: true,
                 message: "Configuración institucional y de facturación guardada exitosamente",
-                configuracion: obtenerConfiguracion()
+                configuracion: {
+                    ...cfgOut,
+                    correlativo_inicio: prox.correlativo_inicio,
+                    proximo_comprobante: prox.proximo_comprobante
+                }
             });
             return;
         }
@@ -3905,6 +4772,44 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             return;
         }
 
+        if ((pathname === '/api/carreras/limpiar-vacias') && (method === 'POST' || method === 'DELETE')) {
+            try {
+                const todas = db.prepare(`
+                    SELECT c.id, c.nombre,
+                        (SELECT COUNT(*) FROM estudiantes e WHERE LOWER(TRIM(e.carrera)) = LOWER(TRIM(c.nombre))) as total_alumnos,
+                        (SELECT COALESCE(SUM(monto), 0) FROM movimientos m WHERE LOWER(TRIM(m.carrera)) = LOWER(TRIM(c.nombre)) AND m.tipo = 'Ingreso' AND m.estado = 'Pagado') as total_ingreso
+                    FROM carreras c
+                `).all();
+
+                const eliminadas = [];
+                for (const c of todas) {
+                    const nomNorm = (c.nombre || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                    if (nomNorm === 'direccion institucional') continue; // NUNCA eliminar Dirección Institucional
+                    const sinCarrera = nomNorm.includes('sin asignar');
+                    const sinDinero = Number(c.total_ingreso || 0) <= 0;
+                    const sinAlumnos = Number(c.total_alumnos || 0) <= 0;
+                    if (sinCarrera || (sinAlumnos && sinDinero) || sinDinero) {
+                        db.prepare("DELETE FROM carreras WHERE id = ?").run(c.id);
+                        db.prepare("DELETE FROM tarifas_modulos WHERE LOWER(TRIM(carrera)) = LOWER(TRIM(?))").run(c.nombre);
+                        eliminadas.push(c.nombre);
+                    }
+                }
+
+                guardarLibroExcelEnDisco();
+                sendJSON(res, {
+                    success: true,
+                    eliminadas,
+                    cantidad: eliminadas.length,
+                    message: eliminadas.length > 0
+                        ? `Se limpiaron ${eliminadas.length} carreras sin alumnos o sin dinero (Dirección Institucional conservada).`
+                        : `No hay carreras vacías o sin dinero para eliminar.`
+                });
+            } catch (err) {
+                sendJSON(res, { error: "Error al limpiar carreras: " + err.message }, 500);
+            }
+            return;
+        }
+
         if (pathname.startsWith('/api/carreras/') && method === 'DELETE') {
             const carreraId = parseInt(pathname.split('/')[3], 10);
             const carrera = db.prepare("SELECT * FROM carreras WHERE id = ?").get(carreraId);
@@ -3912,7 +4817,13 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 sendJSON(res, { error: "Carrera no encontrada" }, 404);
                 return;
             }
+            const nomNorm = (carrera.nombre || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            if (nomNorm === 'direccion institucional') {
+                sendJSON(res, { error: "No se puede eliminar Dirección Institucional (protegida por el sistema)." }, 400);
+                return;
+            }
             db.prepare("DELETE FROM carreras WHERE id = ?").run(carreraId);
+            db.prepare("DELETE FROM tarifas_modulos WHERE LOWER(TRIM(carrera)) = LOWER(TRIM(?))").run(carrera.nombre);
             guardarLibroExcelEnDisco();
             generarRespaldoCompleto('Eliminada_Carrera_' + carreraId);
             sendJSON(res, { success: true, message: `Carrera "${carrera.nombre}" eliminada exitosamente` });
@@ -3963,9 +4874,11 @@ server.on('error', (err) => {
 
 server.listen(PORT, '127.0.0.1', () => {
     console.log(`===================================================================`);
-    console.log(`  CETPRO SAN MIGUEL - MICAELA BASTIDAS PUYUCAMA`);
+    console.log(`  CETPRO SAN MIGUEL - MICAELA BASTIDAS PUYUCAMA${IS_DEMO ? ' [MODO DEMO]' : ''}`);
     console.log(`  Sistema Educaja Pro activo en http://127.0.0.1:${PORT}`);
-    console.log(`  Directorio de Datos: ${ROOT_DIR}`);
+    console.log(`  Modo de Ejecución: ${IS_DEMO ? 'DEMO / PRUEBAS (Aislado - Datos ficticios)' : 'PRODUCCIÓN OFICIAL'}`);
+    console.log(`  Directorio de Datos: ${DATA_DIR}`);
+    console.log(`  Base de Datos SQLite: ${DB_PATH}`);
     console.log(`  Sistema de Respaldos de BD activo en: ${BACKUPS_DIR}`);
     console.log(`===================================================================`);
 

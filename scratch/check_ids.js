@@ -1,16 +1,7 @@
 const fs = require('fs');
-const html = fs.readFileSync('templates/index.html', 'utf-8');
+const content = fs.readFileSync('scratch/old_modal.html', 'utf8');
 
-const getIds = [...html.matchAll(/document\.getElementById\(['"]([^'"]+)['"]\)/g)].map(m => m[1]);
-const tagIds = new Set([...html.matchAll(/\sid=['"]([^'"]+)['"]/g)].map(m => m[1]));
-
-console.log('Total getElementById calls:', getIds.length);
-console.log('Total tag IDs found in HTML:', tagIds.size);
-
-const missing = [];
-for (const id of getIds) {
-    if (!tagIds.has(id)) {
-        missing.push(id);
-    }
-}
-console.log('MISSING IDs in HTML:', Array.from(new Set(missing)));
+const idMatches = content.match(/id="([^"]+)"/g) || [];
+const ids = idMatches.map(m => m.replace(/id="|"/g, ''));
+console.log('Total IDs in old_modal:', ids.length);
+console.log('First 35 IDs:', ids.slice(0, 35));

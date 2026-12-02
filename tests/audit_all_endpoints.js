@@ -89,7 +89,8 @@ async function runAudit() {
         { name: 'GET /api/exportar/excel', fn: () => request('GET', '/api/exportar/excel') },
         { name: 'GET /api/exportar/csv', fn: () => request('GET', '/api/exportar/csv') },
         { name: 'GET /api/exportar/resultados', fn: () => request('GET', '/api/exportar/resultados') },
-        { name: 'GET /api/exportar/hoja?hoja=ESTUDIANTES', fn: () => request('GET', '/api/exportar/hoja?hoja=ESTUDIANTES') }
+        { name: 'GET /api/exportar/hoja?hoja=ESTUDIANTES', fn: () => request('GET', '/api/exportar/hoja?hoja=ESTUDIANTES') },
+        { name: 'POST /api/sistema/actualizar-todo', fn: () => request('POST', '/api/sistema/actualizar-todo') }
     ];
 
     let passed = 0;

@@ -1,10 +1,14 @@
 const { DatabaseSync } = require('node:sqlite');
 const db = new DatabaseSync('caja_institucional.db');
-const testEst = db.prepare("SELECT * FROM estudiantes WHERE nombre LIKE '%TEST%'").all();
-console.log('Test students in DB:', testEst);
-if (testEst.length > 0) {
-    db.prepare("DELETE FROM estudiantes WHERE nombre LIKE '%TEST%'").run();
-    db.prepare("DELETE FROM movimientos WHERE nombre LIKE '%TEST%'").run();
-    console.log('Cleaned test students from DB');
-}
-console.log('Current DB students count:', db.prepare('SELECT count(*) as c FROM estudiantes').get().c);
+
+const delMov = db.prepare("DELETE FROM movimientos WHERE id = 825 OR nombre LIKE '%TEST%'").run();
+console.log('Movimientos deleted:', delMov);
+
+const delEst = db.prepare("DELETE FROM estudiantes WHERE id = 671 OR nombre LIKE '%TEST%'").run();
+console.log('Estudiantes deleted:', delEst);
+
+const cMov = db.prepare("SELECT COUNT(*) as c, SUM(monto) as s FROM movimientos").get();
+console.log('Current movimientos:', cMov);
+
+const cEst = db.prepare("SELECT COUNT(*) as c FROM estudiantes").get();
+console.log('Current estudiantes:', cEst);

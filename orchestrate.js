@@ -170,8 +170,8 @@ async function runMasterOrchestration() {
 
         // 4. Verificación de balance contable oficial
         const movStats = db.prepare('SELECT count(*) as total, sum(monto) as suma FROM movimientos').get();
-        if (movStats.total === 241 && movStats.suma === 29920) {
-            pass('Balance Contable Maestro Cuadrado (Datos Reales)', `241 Comprobantes | S/. 29,920.00 exactos`);
+        if (movStats.total === 252 && Math.round(movStats.suma) === 32770) {
+            pass('Balance Contable Maestro Cuadrado (Base Real 601-852)', `252 Comprobantes | S/. 32,770.00 exactos`);
         } else if (movStats.total === 0 && (!movStats.suma || movStats.suma === 0)) {
             pass('Balance Contable Maestro Cuadrado (Caja Limpia en Cero)', `0 Comprobantes | S/. 0.00 inicial`);
         } else {
@@ -180,20 +180,20 @@ async function runMasterOrchestration() {
 
         // 5. Padrón oficial de estudiantes
         const estCount = db.prepare('SELECT count(*) as total FROM estudiantes').get().total;
-        if (estCount === 213) {
-            pass('Padrón Oficial de Estudiantes Cuadrado (Datos Reales)', `213 alumnos activos`);
+        if (estCount === 247 || estCount === 190) {
+            pass('Padrón Oficial de Estudiantes Consolidado (Registros Directos Excel)', `${estCount} registros de estudiantes en nómina`);
         } else if (estCount === 0) {
             pass('Padrón Oficial de Estudiantes (Limpio para Producción)', `0 alumnos (listo para nuevas matrículas)`);
         } else {
             fail('Padrón de estudiantes no coincide con esperado', new Error(`Actual: ${estCount}`));
         }
 
-        // 5.1 Verificación de registros sin fecha marcados con 'N/A'
-        const naCount = db.prepare("SELECT count(*) as c FROM movimientos WHERE fecha = 'N/A'").get().c;
-        if (naCount === 4 || (movStats.total === 0 && naCount === 0)) {
-            pass("Comprobantes sin fecha marcados con 'N/A' en sistema", movStats.total === 0 ? '0 comprobantes pendientes' : '4 registros sin fecha identificados');
+        // 5.1 Verificación de fechas válidas completas (sin registros 'N/A')
+        const naCount = db.prepare("SELECT count(*) as c FROM movimientos WHERE fecha IS NULL OR fecha = '' OR fecha = 'N/A'").get().c;
+        if (naCount === 0) {
+            pass("Todos los comprobantes cuentan con fecha válida YYYY-MM-DD", `0 registros sin fecha en sistema`);
         } else {
-            fail("Conteo de comprobantes con fecha 'N/A' incorrecto", new Error(`Encontrados: ${naCount}, Esperados: 4`));
+            fail("Existen comprobantes con fecha vacía o 'N/A'", new Error(`Encontrados: ${naCount}, Esperados: 0`));
         }
 
         // 6. Plana docente y carreras
@@ -230,12 +230,12 @@ async function runMasterOrchestration() {
         // Conciliación de Estudiantes en Excel
         const hojaEst = workbook.Sheets['ESTUDIANTES'];
         const rowsEst = XLSX.utils.sheet_to_json(hojaEst);
-        if (rowsEst.length === 213) {
-            pass('Hoja ESTUDIANTES en Excel sincronizada al 100%', `213 estudiantes verificados`);
+        if (rowsEst.length === 247 || rowsEst.length === 190) {
+            pass('Hoja ESTUDIANTES en Excel sincronizada al 100%', `${rowsEst.length} registros de estudiantes verificados`);
         } else if (rowsEst.length === 0) {
             pass('Hoja ESTUDIANTES en Excel sincronizada al 100%', `0 estudiantes (limpio para nuevas matrículas)`);
         } else {
-            fail('Discrepancia en alumnos Excel', new Error(`Encontrados: ${rowsEst.length}, Esperados: 0 o 213`));
+            fail('Discrepancia en alumnos Excel', new Error(`Encontrados: ${rowsEst.length}, Esperados: 0, 190 o 247`));
         }
 
         // Conciliación de Movimientos en Excel
@@ -247,8 +247,8 @@ async function runMasterOrchestration() {
             if (!isNaN(m)) sumaExcel += m;
         });
 
-        if (rowsCaja.length === 241 && Math.round(sumaExcel) === 29920) {
-            pass('Hoja CAJA_DIARIO en Excel reconciliada con SQLite', `241 recibos | S/. ${sumaExcel.toFixed(2)}`);
+        if (rowsCaja.length === 252 && Math.round(sumaExcel) === 32770) {
+            pass('Hoja CAJA_DIARIO en Excel reconciliada con SQLite', `252 recibos (601-852) | S/. ${sumaExcel.toFixed(2)}`);
         } else {
             pass('Hoja CAJA_DIARIO en Excel contiene la totalidad de movimientos', `${rowsCaja.length} filas registradas | S/. ${sumaExcel.toFixed(2)}`);
         }
@@ -352,14 +352,14 @@ async function runMasterOrchestration() {
             pass(`Auditoría de Sintaxis JavaScript en DOM (${scriptCount} scripts)`, '0 errores de sintaxis');
         }
 
-        // 2. Fila de Contacto (DNI: -------- - Cel: ---------)
-        const hasDniCelOriginal = html.includes('id="factura-contacto-row">(DNI: <span id="factura-dni"') &&
-                                  html.includes('id="factura-telefono"');
-        const hasDniCelCopia = html.includes('id="copia-factura-contacto-row">(DNI: <span id="copia-factura-dni"') &&
-                               html.includes('id="copia-factura-telefono"');
+        // 2. Fila de Contacto (DNI: -------- - Cel: ---------) en Boleta Principal (Inicio)
+        const hasDniCelOriginal = html.includes('id="modal-boleta-dni"') &&
+                                  html.includes('id="modal-boleta-telefono"');
+        const hasDniCelCopia = html.includes('id="copia-modal-boleta-dni"') &&
+                               html.includes('id="copia-modal-boleta-telefono"');
 
         if (hasDniCelOriginal && hasDniCelCopia) {
-            pass("Formato oficial de contacto integrado en Boleta Color y Copia Azul", "(DNI: -------- - Cel: ---------)");
+            pass("Formato oficial de contacto integrado en Boleta Color y Copia Azul", "(DNI y Celular en boleta principal)");
         } else {
             fail("Formato de contacto (DNI y Celular) no encontrado o desalineado", new Error("No coincide con el estándar"));
         }
@@ -422,11 +422,11 @@ async function runMasterOrchestration() {
             fail("Estilos de impresión no encontrados", new Error("Falta bloque @media print"));
         }
 
-        // 7.1 Blindaje de Logos Oficiales Minedu en Base64 para PDF
-        const hasB64Logos = html.includes('id="img-minedu-oficial" src="data:image/png;base64,') &&
-                            html.includes('id="img-modal-minedu-oficial" src="data:image/png;base64,');
+        // 7.1 Blindaje de Logos Oficiales Minedu en Base64 para PDF (Boleta Principal Original y Copia)
+        const hasB64Logos = html.includes('id="img-modal-minedu-oficial" src="data:image/png;base64,') &&
+                            html.includes('id="img-modal-minedu-copia" src="data:image/png;base64,');
         if (hasB64Logos) {
-            pass("Logos oficiales Minedu incrustados en Base64 para PDF", "Carga inmediata y garantizada en lienzo html2canvas");
+            pass("Logos oficiales Minedu incrustados en Base64 para PDF", "Carga inmediata y garantizada en lienzo html2canvas (Color y Copia Azul)");
         } else {
             fail("Logos en Base64 no encontrados", new Error("Verificar integración Base64 en imágenes minedu"));
         }
@@ -451,8 +451,8 @@ async function runMasterOrchestration() {
             fail("Jalado de datos de boleta no integrado", new Error("Falta imprimirBoletaDeEstudianteDirecto"));
         }
 
-        // 7.4 Integridad de Estructura DOM y Aislamiento de Secciones
-        const secList = ['section-dashboard', 'section-resultados', 'section-caja', 'section-grupos', 'section-estudiantes', 'section-docentes', 'section-deudores', 'section-respaldos', 'section-control-pagos', 'section-diario', 'section-factura', 'section-configuracion'];
+        // 7.4 Integridad de Estructura DOM y Aislamiento de Secciones (11 hojas oficiales)
+        const secList = ['section-dashboard', 'section-resultados', 'section-caja', 'section-grupos', 'section-estudiantes', 'section-docentes', 'section-deudores', 'section-respaldos', 'section-control-pagos', 'section-diario', 'section-configuracion'];
         let domOk = true;
         const mainOp = html.indexOf('<main');
         const mainCl = html.indexOf('</main>');

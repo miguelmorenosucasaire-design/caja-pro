@@ -7,7 +7,7 @@ const html = fs.readFileSync('templates/index.html', 'utf8');
 const secciones = [
     'dashboard', 'resultados', 'grupos', 'estudiantes', 
     'control-pagos', 'deudores', 'caja', 'diario', 
-    'docentes', 'factura', 'respaldos', 'configuracion', 'carreras'
+    'docentes', 'respaldos', 'configuracion'
 ];
 
 console.log('--- AUDITORÍA DE SECCIONES Y ENLACES DE NAVEGACIÓN ---');
@@ -29,7 +29,7 @@ secciones.forEach(s => {
 });
 
 if (allGood) {
-    console.log('--- TODAS LAS 13 SECCIONES ESTÁN 100% VINCULADAS Y ACCESIBLES ---');
+    console.log('--- TODAS LAS 12 SECCIONES ESTÁN 100% VINCULADAS Y ACCESIBLES ---');
     process.exit(0);
 } else {
     process.exit(1);

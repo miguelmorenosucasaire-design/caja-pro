@@ -10,6 +10,9 @@ EduCaja_Pro.exe
 # Backup snapshots and large historical dumps
 backups/
 archivos_historicos_excel/
+demo/backups/
+demo/*.db
+demo/*.xlsx
 
 # Temporary and office lock files
 ~$*

@@ -17,7 +17,6 @@ const sections = [
     'section-respaldos',
     'section-control-pagos',
     'section-diario',
-    'section-factura',
     'section-configuracion'
 ];
 
