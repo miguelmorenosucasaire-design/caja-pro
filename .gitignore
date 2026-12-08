@@ -1,45 +1,7 @@
-# Node dependencies
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Executable binaries
-EduCaja_Pro.exe
-Instalar_CEPRO_MICAELA_Caja_Setup.exe
-
-# SQLite transient WAL/SHM locks & empty placeholder DB
+# Transient active locks only (SQLite WAL/SHM & Office locks)
 *.db-wal
 *.db-shm
-database.db
-*_PENDIENTE.xlsx
-
-# Backup snapshots and large historical dumps
-backups/
-archivos_historicos_excel/
-demo/backups/
-demo/*.db
-demo/*.xlsx
-
-# Temporary and office lock files
 ~$*
-*.tmp
-*.log
 
-# Scratch temp folders and media
-scratch/excel_clean_temp/
-scratch/excel_unpacked/
-scratch/*.png
-scratch/*.jpg
-scratch/*.pdf
-scratch/*.csv
-scratch/*.db
-scratch/*.zip
-
-# Operating system files
-Thumbs.db
-Desktop.ini
-.DS_Store
-
-# Nested git folder
+# Nested git repo
 REGISTRO DE CAJA OFICIAL/

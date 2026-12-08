@@ -1,0 +1,137 @@
+{
+  "institucion": "CETPRO SAN MIGUEL · MICAELA BASTIDAS PUYUCAMA",
+  "ruc": "20485938210",
+  "direccion": "Av. Costanera 1200, San Miguel, Lima",
+  "ejercicio_anio": 2026,
+  "estado": "CERRADO",
+  "fecha_cierre": "2026-11-24T00:50:02.286Z",
+  "fecha_cierre_legible": "23/11/2026, 7:50:02 p. m.",
+  "resumen_financiero": {
+    "moneda": "PEN (S/.)",
+    "total_ingresos": 29920,
+    "total_egresos": 0,
+    "saldo_final_disponible": 29920,
+    "total_movimientos": 241,
+    "total_estudiantes_participantes": 206
+  },
+  "recaudacion_por_especialidad": [
+    {
+      "carrera": "Peluquería y Barbería",
+      "cantidad": 72,
+      "total_recaudado": 9800
+    },
+    {
+      "carrera": "Computación e Informática",
+      "cantidad": 72,
+      "total_recaudado": 8695
+    },
+    {
+      "carrera": "Corte y Ensamblaje",
+      "cantidad": 44,
+      "total_recaudado": 5890
+    },
+    {
+      "carrera": "Mecánica de Motos",
+      "cantidad": 25,
+      "total_recaudado": 2795
+    },
+    {
+      "carrera": "Carpintería Metálica",
+      "cantidad": 10,
+      "total_recaudado": 1190
+    },
+    {
+      "carrera": "Mecánica Automotriz",
+      "cantidad": 8,
+      "total_recaudado": 950
+    },
+    {
+      "carrera": "Electricidad y Electrónica",
+      "cantidad": 6,
+      "total_recaudado": 600
+    },
+    {
+      "carrera": "Sin Asignar (Pendiente)",
+      "cantidad": 1,
+      "total_recaudado": 0
+    }
+  ],
+  "recaudacion_mensual": [
+    {
+      "mes": "",
+      "ingresos": 250,
+      "egresos": 0
+    },
+    {
+      "mes": "01",
+      "ingresos": 700,
+      "egresos": 0
+    },
+    {
+      "mes": "02",
+      "ingresos": 1560,
+      "egresos": 0
+    },
+    {
+      "mes": "03",
+      "ingresos": 7020,
+      "egresos": 0
+    },
+    {
+      "mes": "04",
+      "ingresos": 3675,
+      "egresos": 0
+    },
+    {
+      "mes": "05",
+      "ingresos": 1620,
+      "egresos": 0
+    },
+    {
+      "mes": "06",
+      "ingresos": 1500,
+      "egresos": 0
+    },
+    {
+      "mes": "07",
+      "ingresos": 1850,
+      "egresos": 0
+    },
+    {
+      "mes": "08",
+      "ingresos": 5465,
+      "egresos": 0
+    },
+    {
+      "mes": "09",
+      "ingresos": 1100,
+      "egresos": 0
+    },
+    {
+      "mes": "10",
+      "ingresos": 1580,
+      "egresos": 0
+    },
+    {
+      "mes": "11",
+      "ingresos": 2950,
+      "egresos": 0
+    },
+    {
+      "mes": "12",
+      "ingresos": 650,
+      "egresos": 0
+    }
+  ],
+  "archivos_certificados": {
+    "base_datos": {
+      "archivo": "caja_institucional_2026_CIERRE_OFICIAL.db",
+      "sha256": "ebc190f818f6597403eceafdc623156e0698edbc5957eb4266f678f411ce7267"
+    },
+    "excel_oficial": {
+      "archivo": "CEPRO_Control_MICAELA_BASTIDAS_2026_CIERRE_OFICIAL.xlsx",
+      "sha256": "8a1556c17f112694baec39bc1d2443fd1f34f06689e249661b0816d8e2f3c5a7"
+    }
+  },
+  "observaciones": "Cierre anual de prueba automatizada"
+}
