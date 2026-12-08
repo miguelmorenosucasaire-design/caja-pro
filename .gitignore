@@ -6,6 +6,13 @@ yarn-error.log*
 
 # Executable binaries
 EduCaja_Pro.exe
+Instalar_CEPRO_MICAELA_Caja_Setup.exe
+
+# SQLite transient WAL/SHM locks & empty placeholder DB
+*.db-wal
+*.db-shm
+database.db
+*_PENDIENTE.xlsx
 
 # Backup snapshots and large historical dumps
 backups/
@@ -26,6 +33,8 @@ scratch/*.png
 scratch/*.jpg
 scratch/*.pdf
 scratch/*.csv
+scratch/*.db
+scratch/*.zip
 
 # Operating system files
 Thumbs.db

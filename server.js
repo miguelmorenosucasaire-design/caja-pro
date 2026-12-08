@@ -115,6 +115,7 @@ let demoModule = null;
 try {
     demoModule = require(path.join(__dirname, 'demo', 'seed_demo.js'));
     demoModule.asegurarTablasBase(db);
+    optimizarBaseDeDatos(db);
     if (IS_DEMO) {
         demoModule.seedDemoDatabase(db, { reset: false });
     }
@@ -232,6 +233,55 @@ function asegurarGestionAnios() {
     const confAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
     if (!confAnio) {
         db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('anio_activo', '2026')").run();
+    }
+
+    // Valores por defecto editables para Identidad, Logo, Botones y Cuadritos de la Boleta
+    const defaultsCfg = {
+        nombre_corto_sidebar: 'CEPRO_MICAELA',
+        subtitulo_sidebar: 'Gestión de Caja 2.0',
+        ugel_boleta: 'Unidad de Gestión Educativa Local San Román',
+        ie_boleta: 'Institución Educativa CETPRO Micaela Bastidas',
+        sigla_escudo_boleta: 'CETPRO',
+        lema_escudo_boleta: '“MICAELA BASTIDAS”',
+        ciudad_boleta: 'Juliaca',
+        logo_personalizado: '',
+        botones_boleta_json: JSON.stringify([
+            { id: 'btn_mod12', label: '+ Módulo 1 y Módulo 2', concepto: 'Módulo 1 y Módulo 2', precio: 0, categoria: 'frecuente', color: 'emerald', autoCuadro: 'mod1_2' },
+            { id: 'btn_mod1', label: '+ Módulo I', concepto: 'Módulo I', precio: 0, categoria: 'frecuente', color: 'indigo', autoCuadro: 'mod1' },
+            { id: 'btn_mod2', label: '+ Módulo II', concepto: 'Módulo II', precio: 0, categoria: 'frecuente', color: 'indigo', autoCuadro: 'mod2' },
+            { id: 'btn_fut', label: '+ FUT', concepto: 'FUT', precio: 10, categoria: 'frecuente', color: 'amber', autoCuadro: 'fut' },
+            { id: 'btn_aporte', label: '+ Aporte', concepto: 'Aporte por Mantenimiento', precio: 150, categoria: 'frecuente', color: 'emerald', autoCuadro: 'mod1' },
+            { id: 'btn_pension', label: '+ Pensión', concepto: 'Pensión Mensual', precio: 100, categoria: 'frecuente', color: 'purple', autoCuadro: 'mod1' },
+            { id: 'btn_deuda', label: '+ Cuota Deuda', concepto: 'Cuota Saldo Pendiente', precio: 0, categoria: 'frecuente', color: 'rose', autoCuadro: 'otros' },
+            { id: 'btn_cert_mod', label: 'Certificado Modular', concepto: 'Certificado Modular', precio: 30, categoria: 'oficial', color: 'sky', autoCuadro: 'otros' },
+            { id: 'btn_tit_aux', label: 'Título de Auxiliar Técnico', concepto: 'Título de Auxiliar Técnico', precio: 80, categoria: 'oficial', color: 'blue', autoCuadro: 'otros' },
+            { id: 'btn_tit_tec', label: 'Título Técnico', concepto: 'Título Técnico', precio: 120, categoria: 'oficial', color: 'blue', autoCuadro: 'otros' },
+            { id: 'btn_const_sit', label: 'Constancia de Situación Académica', concepto: 'Constancia de Situación Académica', precio: 20, categoria: 'oficial', color: 'teal', autoCuadro: 'constancia' },
+            { id: 'btn_const_est', label: 'Constancia de Estudios (o de Matrícula)', concepto: 'Constancia de Estudios (o de Matrícula)', precio: 20, categoria: 'oficial', color: 'teal', autoCuadro: 'constancia' },
+            { id: 'btn_const_egr', label: 'Constancia de Egresado', concepto: 'Constancia de Egresado', precio: 20, categoria: 'oficial', color: 'cyan', autoCuadro: 'constancia' },
+            { id: 'btn_const_efsrt', label: 'Constancia de Experiencias Formativas (EFSRT / Prácticas)', concepto: 'Constancia de Experiencias Formativas (EFSRT / Prácticas)', precio: 20, categoria: 'oficial', color: 'cyan', autoCuadro: 'constancia' },
+            { id: 'btn_ficha_mat', label: 'Ficha de Matrícula', concepto: 'Ficha de Matrícula', precio: 15, categoria: 'oficial', color: 'violet', autoCuadro: 'otros' },
+            { id: 'btn_silabo', label: 'Sílabo visado', concepto: 'Sílabo visado', precio: 15, categoria: 'oficial', color: 'fuchsia', autoCuadro: 'otros' },
+            { id: 'btn_cert_cap', label: 'Certificado de Capacitación / Actualización', concepto: 'Certificado de Capacitación / Actualización', precio: 25, categoria: 'oficial', color: 'sky', autoCuadro: 'otros' },
+            { id: 'btn_record', label: 'Récord Académico (o Historial de Notas)', concepto: 'Récord Académico (o Historial de Notas)', precio: 20, categoria: 'oficial', color: 'indigo', autoCuadro: 'otros' },
+            { id: 'btn_no_adeudo', label: 'Constancia de No Adeudo', concepto: 'Constancia de No Adeudo', precio: 15, categoria: 'oficial', color: 'emerald', autoCuadro: 'constancia' }
+        ]),
+        cuadros_boleta_json: JSON.stringify({
+            mod1: { label: 'Módulo I', precio: 0 },
+            mod2: { label: 'Módulo II', precio: 0 },
+            mod3: { label: 'Módulo III', precio: 0 },
+            mod4: { label: 'Módulo IV', precio: 0 },
+            mod5: { label: 'Módulo V', precio: 0 },
+            mod6: { label: 'Módulo VI', precio: 0 },
+            mod7: { label: 'Módulo VII', precio: 0 },
+            constancia: { label: '2.- Expedición de constancia de estudio', precio: 20 },
+            fut: { label: '3.- FUT', precio: 10 },
+            otros: { label: '4.- Otros', precio: 0 }
+        })
+    };
+    const stmtDefCfg = db.prepare("INSERT OR IGNORE INTO configuracion (clave, valor) VALUES (?, ?)");
+    for (const [k, v] of Object.entries(defaultsCfg)) {
+        stmtDefCfg.run(k, String(v));
     }
 }
 asegurarGestionAnios();
@@ -422,17 +472,69 @@ asegurarTablasDeudoresYTarifas();
 // -------------------------------------------------------------
 // SINCRONIZACIÓN AUTOMÁTICA CON LOS EXCEL OFICIALES DEL USUARIO
 // -------------------------------------------------------------
+function limpiarTextoSinDuplicadosExcel(texto, carrera = '', concepto = '') {
+    const raw = String(texto || '').trim();
+    if (!raw) return '';
+    if (raw.toLowerCase() === 'anulado') return 'Anulado';
+
+    let limpio = raw
+        .replace(/\(([^)]+)\)/g, (full, inner) => {
+            const inNorm = inner.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            const carNorm = String(carrera || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+            if (carNorm && (inNorm.includes(carNorm) || carNorm.includes(inNorm))) return '';
+            if (/computaci|peluquer|barber|corte|ensambl|mec[aá]nic|mot|automot|carpinter|electr/i.test(inNorm)) return '';
+            return full;
+        })
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
+    const normKey = (s) => {
+        let k = String(s || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/\s+/g, ' ')
+            .trim();
+        k = k.replace(/\bmodulo\s*1\s*y\s*(modulo\s*)?2\b/g, 'mod1y2')
+             .replace(/\bmodulo\s*i\s*y\s*(modulo\s*)?ii\b/g, 'mod1y2')
+             .replace(/\bmodulo\s*ii\b/g, 'mod2')
+             .replace(/\bmodulo\s*2\b/g, 'mod2')
+             .replace(/\bmodulo\s*i\b/g, 'mod1')
+             .replace(/\bmodulo\s*1\b/g, 'mod1');
+        return k;
+    };
+
+    const carNormAll = String(carrera || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const concKey = normKey(concepto);
+    const segs = limpio.split(/\s+-\s+|\s*·\s*/).map(s => s.trim()).filter(Boolean);
+    const seen = new Set();
+    const out = [];
+
+    for (const seg of segs) {
+        const k = normKey(seg);
+        if (!k) continue;
+        if (carNormAll && k === carNormAll) continue;
+        if (concKey && k === concKey && segs.length > 1) continue;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(seg);
+    }
+
+    return out.join(' - ').trim();
+}
+
 function formatearModuloParaExcel(concepto) {
     const raw = (concepto || '').trim();
-    if (!raw) return 'MODULO  I';
+    if (!raw) return 'MODULO I';
     const norm = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
     if ((norm.includes('MODULO 1') || norm.includes('MODULO I')) && (norm.includes('MODULO 2') || norm.includes('MODULO II') || norm.includes('Y 2') || norm.includes('Y II'))) {
         return 'MODULO I Y II';
     }
     if (norm.includes('MODULO 2') || norm.includes('MODULO II')) return 'MODULO II';
-    if (norm.includes('MODULO 1') || norm.includes('MODULO I')) return 'MODULO  I';
+    if (norm.includes('MODULO 1') || norm.includes('MODULO I')) return 'MODULO I';
     if (norm.includes('CONSTANCIA')) return 'CONSTANCIA';
     if (norm.includes('CERTIFICADO')) return 'CERTIFICADO';
+    if (norm.includes('TITUL')) return 'TITULO';
+    if (norm.includes('CONVENIO')) return 'CONVENIO';
     if (norm.includes('FUT')) return 'FUT';
     return raw.toUpperCase();
 }
@@ -443,10 +545,8 @@ function sincronizarExcelUsuarioOficialCompleto() {
     try {
         const movs = db.prepare(`
             SELECT m.*,
-                   COALESCE(NULLIF(m.dni, ''), (SELECT e.dni FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.dni), '') IS NOT NULL LIMIT 1), '') as est_dni,
                    COALESCE(
                        (SELECT e.telefono FROM estudiantes e WHERE e.codigo = 'EST-' || printf('%06d', CAST(REPLACE(REPLACE(m.comprobante, 'N°', ''), ' ', '') AS INTEGER)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
-                       (SELECT e.telefono FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
                        ''
                    ) as est_tel
             FROM movimientos m
@@ -508,9 +608,9 @@ function sincronizarExcelUsuarioOficialCompleto() {
                     const monto = m.monto || 0;
                     const modulo = formatearModuloParaExcel(m.concepto);
                     const turno = (m.turno || '').toUpperCase();
-                    const dni = m.est_dni || m.dni || '';
-                    const cel = m.est_tel || '';
-                    const obs = m.notas || '';
+                    const dni = (m.dni || '').trim();
+                    const cel = (m.est_tel || '').trim();
+                    const obs = limpiarTextoSinDuplicadosExcel(m.notas, m.carrera, m.concepto);
 
                     const row = [nro, fecha, nom, prog, monto, modulo, turno, dni, cel, obs];
                     generalData.push(row);
@@ -565,6 +665,8 @@ function guardarConfiguracion(datos) {
     for (const [k, v] of Object.entries(datos)) {
         if (typeof v === 'string' || typeof v === 'number') {
             stmt.run(k, String(v));
+        } else if (v !== null && v !== undefined && typeof v === 'object') {
+            stmt.run(k, JSON.stringify(v));
         }
     }
 }
@@ -643,27 +745,194 @@ function generarRespaldoCompleto(motivo = "Exportacion") {
 }
 
 // Generador dinámico del Libro Excel (.xlsx) Multi-Hoja Oficial CETPRO
-function generarLibroExcelActualizado() {
+function _xmlEscape(str) {
+    return String(str === undefined || str === null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function _colIdxToLetters(idx) {
+    let n = idx + 1;
+    let res = '';
+    while (n > 0) {
+        const rem = (n - 1) % 26;
+        res = String.fromCharCode(65 + rem) + res;
+        n = Math.floor((n - 1) / 26);
+    }
+    return res;
+}
+
+function _injectInstitutionalStylesXml() {
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="&quot;S/. &quot;#,##0.00"/>
+  </numFmts>
+  <fonts count="4">
+    <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="13"/><color rgb="FF0E4D37"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0E4D37"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0E4D37"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="7">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="3" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+  <tableStyles count="0" defaultTableStyle="TableStyleMedium7" defaultPivotStyle="PivotStyleLight16"/>
+</styleSheet>`;
+}
+
+function aplicarTablasYEstilosDinamicosExcel(filePath, sheetsMeta) {
+    if (!AdmZip || !fs.existsSync(filePath)) return;
+    try {
+        const zip = new AdmZip(filePath);
+        zip.updateFile('xl/styles.xml', Buffer.from(_injectInstitutionalStylesXml(), 'utf8'));
+
+        let ctXml = zip.readAsText('[Content_Types].xml');
+        const tblMeta = sheetsMeta || [];
+
+        tblMeta.forEach((meta, idx) => {
+            const sheetEntryName = `xl/worksheets/sheet${meta.sheetIndex}.xml`;
+            if (!zip.getEntry(sheetEntryName)) return;
+            let sXml = zip.readAsText(sheetEntryName);
+
+            const headerRow = meta.headerRow || 1;
+            const freezeRef = `A${headerRow + 1}`;
+            const viewBlock = `<sheetViews><sheetView tabSelected="${meta.sheetIndex === 1 ? '1' : '0'}" workbookViewId="0"><pane ySplit="${headerRow}" topLeftCell="${freezeRef}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`;
+            if (/<sheetViews>[\s\S]*?<\/sheetViews>/.test(sXml)) {
+                sXml = sXml.replace(/<sheetViews>[\s\S]*?<\/sheetViews>/, viewBlock);
+            } else {
+                sXml = sXml.replace(/<sheetFormatPr/, viewBlock + '<sheetFormatPr');
+            }
+
+            // Aplicar estilos por fila/celda sin alterar fórmulas ni valores
+            sXml = sXml.replace(/<row\b([^>]*)>([\s\S]*?)<\/row>/g, (fullRow, rowAttrs, rowInner) => {
+                const rMatch = rowAttrs.match(/\br="(\d+)"/);
+                const rNum = rMatch ? parseInt(rMatch[1], 10) : 0;
+                const styledInner = rowInner.replace(/<c\b([^>]*)>/g, (fullC, cAttrs) => {
+                    const colMatch = cAttrs.match(/\br="([A-Z]+)\d+"/);
+                    const colLet = colMatch ? colMatch[1] : '';
+                    let styleIdx = 3;
+                    if (meta.isResumen) {
+                        if (rNum === 1 || rNum === 15) styleIdx = 1;
+                        else if (rNum === 7 || rNum === 16) styleIdx = 2;
+                        else if (meta.summaryHighlightRows && meta.summaryHighlightRows.includes(rNum) && colLet === 'B') styleIdx = 6;
+                        else if (meta.currencyCols && meta.currencyCols.includes(colLet) && rNum >= 8) styleIdx = (rNum >= 8 && rNum <= 10 || rNum >= 17) ? 4 : 3;
+                        else if (rNum < 7) styleIdx = 0;
+                    } else if (rNum < headerRow) {
+                        styleIdx = rNum === 1 ? 1 : 0;
+                    } else if (rNum === headerRow) {
+                        styleIdx = 2;
+                    } else if (meta.currencyCols && meta.currencyCols.includes(colLet)) {
+                        styleIdx = 4;
+                    } else if (meta.centerCols && meta.centerCols.includes(colLet)) {
+                        styleIdx = 5;
+                    }
+                    const cleaned = cAttrs.replace(/\s*s="\d+"/, '');
+                    return styleIdx > 0 ? `<c${cleaned} s="${styleIdx}">` : `<c${cleaned}>`;
+                });
+                return `<row${rowAttrs}>${styledInner}</row>`;
+            });
+
+            // Inyectar Tabla Dinámica nativa de Excel (ListObject) si corresponde
+            if (meta.tableName && meta.endRow >= headerRow + 1 && meta.headers && meta.headers.length > 0) {
+                const tblNum = idx + 1;
+                const lastColLet = _colIdxToLetters(meta.headers.length - 1);
+                const tblRef = `A${headerRow}:${lastColLet}${meta.endRow}`;
+                const usedCols = new Set();
+                const colDefs = meta.headers.map((h, ci) => {
+                    let cname = String(h || `Columna${ci + 1}`).trim() || `Columna${ci + 1}`;
+                    while (usedCols.has(cname.toLowerCase())) cname += ` ${ci + 1}`;
+                    usedCols.add(cname.toLowerCase());
+                    return `<tableColumn id="${ci + 1}" name="${_xmlEscape(cname)}"/>`;
+                }).join('');
+
+                const tableXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="${tblNum}" name="${_xmlEscape(meta.tableName)}" displayName="${_xmlEscape(meta.tableName)}" ref="${tblRef}" totalsRowShown="0">
+  <autoFilter ref="${tblRef}"/>
+  <tableColumns count="${meta.headers.length}">${colDefs}</tableColumns>
+  <tableStyleInfo name="TableStyleMedium7" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>
+</table>`;
+
+                const tblEntry = `xl/tables/table${tblNum}.xml`;
+                zip.addFile(tblEntry, Buffer.from(tableXml, 'utf8'));
+
+                const overrideTag = `<Override PartName="/${tblEntry}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`;
+                if (!ctXml.includes(`/${tblEntry}`)) {
+                    ctXml = ctXml.replace('</Types>', overrideTag + '</Types>');
+                }
+
+                const relsPath = `xl/worksheets/_rels/sheet${meta.sheetIndex}.xml.rels`;
+                const rId = `rIdTbl${tblNum}`;
+                const relTag = `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table${tblNum}.xml"/>`;
+                if (zip.getEntry(relsPath)) {
+                    let rXml = zip.readAsText(relsPath);
+                    if (!rXml.includes(rId)) rXml = rXml.replace('</Relationships>', relTag + '</Relationships>');
+                    zip.updateFile(relsPath, Buffer.from(rXml, 'utf8'));
+                } else {
+                    const newRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relTag}</Relationships>`;
+                    zip.addFile(relsPath, Buffer.from(newRels, 'utf8'));
+                }
+
+                // Quitar autoFilter suelto de worksheet (lo gestiona la Tabla) y anexar tableParts al final
+                sXml = sXml.replace(/<autoFilter[^>]*\/>/g, '');
+                const tblPartXml = `<tableParts count="1"><tablePart r:id="${rId}"/></tableParts>`;
+                if (!sXml.includes('<tableParts')) {
+                    sXml = sXml.replace('</worksheet>', tblPartXml + '</worksheet>');
+                }
+            }
+
+            zip.updateFile(sheetEntryName, Buffer.from(sXml, 'utf8'));
+        });
+
+        zip.updateFile('[Content_Types].xml', Buffer.from(ctXml, 'utf8'));
+        zip.writeZip(filePath);
+    } catch (oxErr) {
+        console.warn('[EXCEL OPENXML DESIGN] Advertencia aplicando estilos/tablas dinámicas:', oxErr.message);
+    }
+}
+
+function generarLibroExcelActualizado(anioFiltro = null) {
     if (!XLSX) return null;
     const wb = XLSX.utils.book_new();
     const cfg = obtenerConfiguracion();
+    const anioNumFiltro = (anioFiltro !== null && anioFiltro !== undefined && String(anioFiltro).trim() !== '' && String(anioFiltro) !== 'TODOS')
+        ? parseInt(anioFiltro, 10)
+        : null;
+    const whereMovAnio = anioNumFiltro ? ` AND (anio = ${anioNumFiltro} OR substr(fecha, 1, 4) = '${anioNumFiltro}')` : '';
 
-    // 1. Hoja RESUMEN EJECUTIVO
-    const resumenData = [
-        [cfg.nombre_institucion || 'CETPRO PÚBLICO "MICAELA BASTIDAS PUYUCAWA" - SAN MIGUEL / JULIACA'],
-        [`RUC: ${cfg.ruc || '-'} · Campus/Sede: ${cfg.campus || '-'} · Dirección: ${cfg.direccion || '-'}`],
-        ['CONTROL FINANCIERO, CONTABLE Y ACADÉMICO - EJERCICIO 2026'],
-        ['Estructura Oficial Basada en Excel Institucional'],
-        ['Fecha de Emisión / Actualización:', new Date().toLocaleString('es-PE')],
-        [],
-        ['INDICADOR FINANCIERO / ACADÉMICO', 'VALOR', 'UNIDAD']
-    ];
-
+    // 1. Pre-consultar datos reales de las tablas
     const st = db.prepare(`
         SELECT 
             SUM(CASE WHEN tipo='Ingreso' AND estado='Pagado' THEN monto ELSE 0 END) as ing,
             SUM(CASE WHEN tipo='Egreso' AND estado='Pagado' THEN monto ELSE 0 END) as egr
         FROM movimientos
+        WHERE 1=1 ${whereMovAnio}
     `).get();
 
     const ing = st.ing || 0;
@@ -672,64 +941,72 @@ function generarLibroExcelActualizado() {
     const totalDocentes = db.prepare('SELECT COUNT(*) as c FROM docentes').get().c;
     const totalGrupos = db.prepare('SELECT COUNT(*) as c FROM grupos').get().c;
 
-    resumenData.push(['Total Ingresos Recaudados (Caja)', ing, 'PEN (S/.)']);
-    resumenData.push(['Total Egresos / Gastos Operativos', egr, 'PEN (S/.)']);
-    resumenData.push(['Balance Neto Disponible en Caja', ing - egr, 'PEN (S/.)']);
-    resumenData.push(['Total Estudiantes Registrados', totalAlumnos, 'Alumnos']);
-    resumenData.push(['Planta Docente Oficial', totalDocentes, 'Docentes']);
-    resumenData.push(['Secciones y Talleres Activos', totalGrupos, 'Secciones']);
-
-    const wsResumen = XLSX.utils.aoa_to_sheet(resumenData);
-    XLSX.utils.book_append_sheet(wb, wsResumen, 'RESUMEN');
-
-    // 2. Hoja CAJA_DIARIO (TODAS las operaciones en vivo)
-    const movs = db.prepare(`
-        SELECT 
-            id as [N° Operación],
-            fecha as [Fecha],
-            comprobante as [N° Comprobante / Recibo],
-            concepto as [Concepto / Detalle de Pago],
-            rol as [Rol Persona],
-            nombre as [Persona / Responsable],
-            carrera as [Programa Oficial / Especialidad],
-            grupo as [Sección / Taller],
-            encargado as [Docente Encargado],
-            tipo as [Tipo Operación],
-            monto as [Monto Operación (S/.)],
-            metodo_pago as [Medio de Pago],
-            estado as [Estado],
-            notas as [Observaciones / Notas]
-        FROM movimientos 
+    // 2. Hoja CAJA_DIARIO (TODAS las operaciones en vivo sin duplicación de palabras)
+    const rawMovs = db.prepare(`
+        SELECT id, fecha, comprobante, concepto, rol, nombre, carrera, grupo, encargado, tipo, monto, metodo_pago, estado, notas
+        FROM movimientos
+        WHERE 1=1 ${whereMovAnio}
         ORDER BY fecha DESC, id DESC
     `).all();
-    const wsCaja = XLSX.utils.json_to_sheet(movs);
-    XLSX.utils.book_append_sheet(wb, wsCaja, 'CAJA_DIARIO');
+    const movs = rawMovs.map(m => ({
+        'N° Operación': m.id,
+        'Fecha': m.fecha || '',
+        'N° Comprobante / Recibo': m.comprobante || '',
+        'Concepto / Detalle de Pago': limpiarTextoSinDuplicadosExcel(m.concepto, m.carrera, '') || (m.concepto || ''),
+        'Rol Persona': m.rol || '',
+        'Persona / Responsable': m.nombre || '',
+        'Programa Oficial / Especialidad': m.carrera || '',
+        'Sección / Taller': m.grupo || '',
+        'Docente Encargado': m.encargado || '',
+        'Tipo Operación': m.tipo || '',
+        'Monto Operación (S/.)': Number(m.monto || 0),
+        'Medio de Pago': m.metodo_pago || '',
+        'Estado': m.estado || '',
+        'Observaciones / Notas': limpiarTextoSinDuplicadosExcel(m.notas, m.carrera, m.concepto)
+    }));
 
-    // 3. Hoja ESTUDIANTES
-    const ests = db.prepare(`
+    // 3. Hoja ESTUDIANTES (sin jalar datos de otros alumnos ni inventar turnos en blanco)
+    const rawEsts = db.prepare(`
         SELECT 
-            e.id as [N°],
-            e.codigo as [Código Matrícula],
-            e.nombre as [Apellidos y Nombres del Estudiante],
-            COALESCE(NULLIF(e.carrera, ''), 'Sin Asignar (Pendiente)') as [Especialidad / Carrera],
-            COALESCE(NULLIF(e.grupo, ''), 'Sin Asignar') as [Sección Asignada],
-            e.ciclo as [Ciclo / Módulo],
+            e.id,
+            e.codigo,
+            e.nombre,
+            COALESCE(NULLIF(e.carrera, ''), '') as carrera,
+            COALESCE(NULLIF(e.grupo, ''), '') as grupo,
+            e.ciclo,
+            COALESCE(NULLIF(e.dni, ''), '') as dni,
+            COALESCE(NULLIF(e.telefono, ''), '') as telefono,
+            COALESCE(NULLIF(e.turno, ''), '') as turno,
             COALESCE(
-                (SELECT m.monto FROM movimientos m WHERE e.codigo LIKE 'EST-%' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pagado' LIMIT 1),
-                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pagado'),
+                (SELECT m.monto FROM movimientos m WHERE e.codigo GLOB 'EST-[0-9]*' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pagado' ${anioNumFiltro ? `AND (m.anio = ${anioNumFiltro} OR substr(m.fecha, 1, 4) = '${anioNumFiltro}')` : ''} LIMIT 1),
+                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pagado' ${anioNumFiltro ? `AND (m.anio = ${anioNumFiltro} OR substr(m.fecha, 1, 4) = '${anioNumFiltro}')` : ''}),
                 0
-            ) as [Total Pagado (S/.)],
+            ) as total_pagado,
             COALESCE(
-                (SELECT m.monto FROM movimientos m WHERE e.codigo LIKE 'EST-%' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pendiente' LIMIT 1),
-                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pendiente'),
+                (SELECT m.monto FROM movimientos m WHERE e.codigo GLOB 'EST-[0-9]*' AND m.comprobante = printf('%07d', CAST(REPLACE(e.codigo, 'EST-', '') AS INTEGER)) AND m.tipo='Ingreso' AND m.estado='Pendiente' ${anioNumFiltro ? `AND (m.anio = ${anioNumFiltro} OR substr(m.fecha, 1, 4) = '${anioNumFiltro}')` : ''} LIMIT 1),
+                (SELECT SUM(m.monto) FROM movimientos m WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(e.nombre)) AND m.tipo='Ingreso' AND m.estado='Pendiente' ${anioNumFiltro ? `AND (m.anio = ${anioNumFiltro} OR substr(m.fecha, 1, 4) = '${anioNumFiltro}')` : ''}),
                 0
-            ) as [Saldo Pendiente (S/.)],
-            e.estado_academico as [Estado Académico]
+            ) as saldo_pendiente,
+            e.estado_academico,
+            e.notas
         FROM estudiantes e
         ORDER BY e.nombre ASC
     `).all();
-    const wsEst = XLSX.utils.json_to_sheet(ests);
-    XLSX.utils.book_append_sheet(wb, wsEst, 'ESTUDIANTES');
+    const ests = rawEsts.map(e => ({
+        'N°': e.id,
+        'Código Matrícula': e.codigo || '',
+        'Apellidos y Nombres del Estudiante': e.nombre || '',
+        'DNI': e.dni || '',
+        'Celular': e.telefono || '',
+        'Especialidad / Carrera': e.carrera || '',
+        'Sección Asignada': e.grupo || '',
+        'Turno': e.turno || '',
+        'Ciclo / Módulo': e.ciclo || '',
+        'Total Pagado (S/.)': Number(e.total_pagado || 0),
+        'Saldo Pendiente (S/.)': Number(e.saldo_pendiente || 0),
+        'Estado Académico': e.estado_academico || 'Activo',
+        'Observaciones': limpiarTextoSinDuplicadosExcel(e.notas, e.carrera, '')
+    }));
 
     // 4. Hoja DOCENTES
     const docs = db.prepare(`
@@ -747,8 +1024,6 @@ function generarLibroExcelActualizado() {
         FROM docentes d
         ORDER BY d.id ASC
     `).all();
-    const wsDocs = XLSX.utils.json_to_sheet(docs);
-    XLSX.utils.book_append_sheet(wb, wsDocs, 'DOCENTES');
 
     // 5. Hoja SECCIONES
     const grps = db.prepare(`
@@ -765,24 +1040,106 @@ function generarLibroExcelActualizado() {
         FROM grupos g
         ORDER BY g.carrera ASC, g.turno ASC
     `).all();
+
+    const maxCajaRow = Math.max(2, movs.length + 1);
+    const maxEstRow = Math.max(2, ests.length + 1);
+    const maxDocRow = Math.max(2, docs.length + 1);
+    const maxSecRow = Math.max(2, grps.length + 1);
+
+    // 1. Hoja RESUMEN EJECUTIVO con FÓRMULAS VIVAS conectadas a las tablas
+    const resumenAOA = [
+        [cfg.nombre_institucion || 'CETPRO PÚBLICO "MICAELA BASTIDAS PUYUCAWA" - SAN MIGUEL / JULIACA'],
+        [`RUC: ${cfg.ruc || '-'} · Campus/Sede: ${cfg.campus || '-'} · Dirección: ${cfg.direccion || '-'}`],
+        ['CONTROL FINANCIERO, CONTABLE Y ACADÉMICO - REPORTE DINÁMICO'],
+        ['Tablas conectadas mediante fórmulas vivas (SUMIFS / COUNTA / Balance Automático)'],
+        ['Última Actualización:', new Date().toLocaleString('es-PE')],
+        [],
+        ['INDICADOR FINANCIERO / ACADÉMICO', 'VALOR EN VIVO', 'UNIDAD'],
+        ['Total Ingresos Recaudados (Caja)', { t: 'n', v: ing, f: `SUMIFS(CAJA_DIARIO!K2:K${maxCajaRow},CAJA_DIARIO!J2:J${maxCajaRow},"Ingreso",CAJA_DIARIO!M2:M${maxCajaRow},"Pagado")` }, 'PEN (S/.)'],
+        ['Total Egresos / Gastos Operativos', { t: 'n', v: egr, f: `SUMIFS(CAJA_DIARIO!K2:K${maxCajaRow},CAJA_DIARIO!J2:J${maxCajaRow},"Egreso",CAJA_DIARIO!M2:M${maxCajaRow},"Pagado")` }, 'PEN (S/.)'],
+        ['Balance Neto Disponible en Caja', { t: 'n', v: ing - egr, f: 'B8-B9' }, 'PEN (S/.)'],
+        ['Total Estudiantes Registrados', { t: 'n', v: totalAlumnos, f: `COUNTA(ESTUDIANTES!C2:C${maxEstRow})` }, 'Alumnos'],
+        ['Planta Docente Oficial', { t: 'n', v: totalDocentes, f: `COUNTA(DOCENTES!B2:B${maxDocRow})` }, 'Docentes'],
+        ['Secciones y Talleres Activos', { t: 'n', v: totalGrupos, f: `COUNTA(SECCIONES!B2:B${maxSecRow})` }, 'Secciones'],
+        [],
+        ['DESGLOSE DINÁMICO POR ESPECIALIDAD / PROGRAMA (FÓRMULAS EN VIVO)'],
+        ['Especialidad / Programa', 'Recibos Pagados', 'Total Recaudado (S/.)']
+    ];
+
+    const carrerasResumen = db.prepare(`
+        SELECT DISTINCT carrera FROM movimientos
+        WHERE carrera IS NOT NULL AND carrera != '' AND carrera != 'Anulado' AND tipo = 'Ingreso' AND estado = 'Pagado' ${whereMovAnio}
+        ORDER BY carrera ASC
+    `).all();
+    const carStartRow = 17;
+    carrerasResumen.forEach((cr, idx) => {
+        const rIdx = carStartRow + idx;
+        const cntVal = rawMovs.filter(m => m.carrera === cr.carrera && m.tipo === 'Ingreso' && m.estado === 'Pagado').length;
+        const sumVal = rawMovs.filter(m => m.carrera === cr.carrera && m.tipo === 'Ingreso' && m.estado === 'Pagado').reduce((a, b) => a + Number(b.monto || 0), 0);
+        resumenAOA.push([
+            cr.carrera,
+            { t: 'n', v: cntVal, f: `COUNTIFS(CAJA_DIARIO!G$2:G$${maxCajaRow},A${rIdx},CAJA_DIARIO!J$2:J$${maxCajaRow},"Ingreso",CAJA_DIARIO!M$2:M$${maxCajaRow},"Pagado")` },
+            { t: 'n', v: sumVal, f: `SUMIFS(CAJA_DIARIO!K$2:K$${maxCajaRow},CAJA_DIARIO!G$2:G$${maxCajaRow},A${rIdx},CAJA_DIARIO!J$2:J$${maxCajaRow},"Ingreso",CAJA_DIARIO!M$2:M$${maxCajaRow},"Pagado")` }
+        ]);
+    });
+    if (carrerasResumen.length > 0) {
+        const carEndRow = carStartRow + carrerasResumen.length - 1;
+        resumenAOA.push([
+            'TOTAL CONSOLIDADO',
+            { t: 'n', v: rawMovs.filter(m => m.tipo === 'Ingreso' && m.estado === 'Pagado').length, f: `SUM(B${carStartRow}:B${carEndRow})` },
+            { t: 'n', v: ing, f: `SUM(C${carStartRow}:C${carEndRow})` }
+        ]);
+    }
+
+    const wsResumen = XLSX.utils.aoa_to_sheet(resumenAOA);
+    wsResumen['!cols'] = [{ wch: 44 }, { wch: 20 }, { wch: 24 }];
+    wsResumen['!rows'] = [{ hpt: 24 }, { hpt: 18 }, { hpt: 18 }, { hpt: 18 }, { hpt: 18 }, { hpt: 10 }, { hpt: 24 }];
+    XLSX.utils.book_append_sheet(wb, wsResumen, 'RESUMEN');
+
+    const wsCaja = XLSX.utils.json_to_sheet(movs);
+    wsCaja['!cols'] = [
+        { wch: 11 }, { wch: 12 }, { wch: 15 }, { wch: 24 }, { wch: 12 }, { wch: 32 },
+        { wch: 28 }, { wch: 30 }, { wch: 26 }, { wch: 13 }, { wch: 16 }, { wch: 15 }, { wch: 11 }, { wch: 30 }
+    ];
+    wsCaja['!rows'] = [{ hpt: 26 }];
+    XLSX.utils.book_append_sheet(wb, wsCaja, 'CAJA_DIARIO');
+
+    const wsEst = XLSX.utils.json_to_sheet(ests);
+    wsEst['!cols'] = [
+        { wch: 8 }, { wch: 16 }, { wch: 34 }, { wch: 12 }, { wch: 13 }, { wch: 28 },
+        { wch: 32 }, { wch: 11 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 15 }, { wch: 28 }
+    ];
+    wsEst['!rows'] = [{ hpt: 26 }];
+    XLSX.utils.book_append_sheet(wb, wsEst, 'ESTUDIANTES');
+
+    const wsDocs = XLSX.utils.json_to_sheet(docs);
+    wsDocs['!cols'] = [{ wch: 8 }, { wch: 30 }, { wch: 18 }, { wch: 26 }, { wch: 12 }, { wch: 28 }, { wch: 15 }, { wch: 16 }, { wch: 16 }, { wch: 16 }];
+    wsDocs['!rows'] = [{ hpt: 26 }];
+    XLSX.utils.book_append_sheet(wb, wsDocs, 'DOCENTES');
+
     let wsGrps;
+    const grpHeaders = ['N°', 'Sección / Grupo', 'Programa Oficial', 'Turno Oficial', 'Docente Encargado', 'Horario de Clases', 'Aula / Taller', 'Estudiantes Matriculados', 'Total Recaudado (S/.)'];
     if (grps && grps.length > 0) {
         wsGrps = XLSX.utils.json_to_sheet(grps);
     } else {
         wsGrps = XLSX.utils.aoa_to_sheet([
-            ['N°', 'Sección / Grupo', 'Programa Oficial', 'Turno Oficial', 'Docente Encargado', 'Horario de Clases', 'Aula / Taller', 'Estudiantes Matriculados', 'Total Recaudado (S/.)'],
-            ['(Sin secciones registradas aún - Agregar manualmente en la sección de Secciones)']
+            grpHeaders,
+            ['(Sin secciones registradas aún)']
         ]);
     }
+    wsGrps['!cols'] = [{ wch: 8 }, { wch: 32 }, { wch: 26 }, { wch: 13 }, { wch: 26 }, { wch: 20 }, { wch: 16 }, { wch: 18 }, { wch: 18 }];
+    wsGrps['!rows'] = [{ hpt: 26 }];
     XLSX.utils.book_append_sheet(wb, wsGrps, 'SECCIONES');
 
-    // 6. Hoja OFICIAL INGRESOS RECURSOS PROPIOS (Estructura idéntica al archivo oficial de talonario)
+    // 6. Hoja OFICIAL INGRESOS RECURSOS PROPIOS (Sin jalar DNI/Teléfono de otros ni repetir módulo/carrera)
+    const recHeaders = ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV.'];
     const recursosPropiosAOA = [
-        ['CETPRO "MICAELA BASTIDAS " 2026 INGRESOS RECURSOS PROPIOS'],
+        [`CETPRO "MICAELA BASTIDAS " ${anioNumFiltro || '2026'} INGRESOS RECURSOS PROPIOS`],
         [],
         [],
-        ['N° RECIBO', 'FECHA', 'APELLIDOS NOMBRES', 'PROGRAMA DE ESTUDIO', 'MONTO', 'MODULO', 'TURNO', 'DNI', 'N° CEL.', 'OBSERV.']
+        recHeaders
     ];
+    const whereRecAnio = anioNumFiltro ? ` AND (m.anio = ${anioNumFiltro} OR substr(m.fecha, 1, 4) = '${anioNumFiltro}')` : '';
     const recMovs = db.prepare(`
         SELECT 
             m.comprobante,
@@ -792,15 +1149,14 @@ function generarLibroExcelActualizado() {
             m.monto,
             m.concepto,
             m.turno,
-            COALESCE(NULLIF(m.dni, ''), (SELECT e.dni FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.dni), '') IS NOT NULL LIMIT 1), '') as dni,
+            COALESCE(NULLIF(m.dni, ''), '') as dni,
             COALESCE(
                 (SELECT e.telefono FROM estudiantes e WHERE e.codigo = 'EST-' || printf('%06d', CAST(REPLACE(REPLACE(m.comprobante, 'N°', ''), ' ', '') AS INTEGER)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
-                (SELECT e.telefono FROM estudiantes e WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.nombre)) AND NULLIF(TRIM(e.telefono), '') IS NOT NULL LIMIT 1),
                 ''
             ) as telefono,
             m.notas
         FROM movimientos m
-        WHERE m.tipo = 'Ingreso'
+        WHERE m.tipo = 'Ingreso' ${whereRecAnio}
         ORDER BY CAST(REPLACE(m.comprobante, 'N°', '') AS INTEGER) ASC, m.id ASC
     `).all();
 
@@ -812,15 +1168,26 @@ function generarLibroExcelActualizado() {
             r.nombre || '',
             (r.carrera || '').toUpperCase(),
             r.monto || 0,
-            r.concepto || 'MODULO I',
+            formatearModuloParaExcel(r.concepto),
             (r.turno || '').toUpperCase(),
             r.dni || '',
             r.telefono || '',
-            r.notas || ''
+            limpiarTextoSinDuplicadosExcel(r.notas, r.carrera, r.concepto)
         ]);
     });
     const wsRecursos = XLSX.utils.aoa_to_sheet(recursosPropiosAOA);
+    wsRecursos['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 32 }, { wch: 28 }, { wch: 13 }, { wch: 16 }, { wch: 11 }, { wch: 12 }, { wch: 13 }, { wch: 26 }];
+    wsRecursos['!rows'] = [{ hpt: 24 }, { hpt: 10 }, { hpt: 10 }, { hpt: 24 }];
     XLSX.utils.book_append_sheet(wb, wsRecursos, 'RECURSOS_PROPIOS');
+
+    wb._dynamicTablesMeta = [
+        { sheetIndex: 1, isResumen: true, headerRow: 7, summaryHighlightRows: [10], currencyCols: ['B', 'C'] },
+        { sheetIndex: 2, tableName: 'TablaCajaDiario', headerRow: 1, endRow: maxCajaRow, headers: Object.keys(movs[0] || { 'N° Operación': 1 }), currencyCols: ['K'], centerCols: ['A', 'B', 'C', 'E', 'J', 'M'] },
+        { sheetIndex: 3, tableName: 'TablaEstudiantes', headerRow: 1, endRow: maxEstRow, headers: Object.keys(ests[0] || { 'N°': 1 }), currencyCols: ['J', 'K'], centerCols: ['A', 'B', 'D', 'E', 'H', 'I', 'L'] },
+        { sheetIndex: 4, tableName: 'TablaDocentes', headerRow: 1, endRow: maxDocRow, headers: Object.keys(docs[0] || { 'N°': 1 }), currencyCols: ['I', 'J'], centerCols: ['A', 'E', 'G'] },
+        { sheetIndex: 5, tableName: 'TablaSecciones', headerRow: 1, endRow: maxSecRow, headers: grpHeaders, currencyCols: ['I'], centerCols: ['A', 'D', 'H'] },
+        { sheetIndex: 6, tableName: 'TablaRecursosPropios', headerRow: 4, endRow: 4 + recMovs.length, headers: recHeaders, currencyCols: ['E'], centerCols: ['A', 'B', 'G', 'H', 'I'] }
+    ];
 
     return wb;
 }
@@ -848,6 +1215,9 @@ function guardarLibroExcelEnDisco() {
         
         try {
             XLSX.writeFile(wb, outPath);
+            if (wb._dynamicTablesMeta) {
+                aplicarTablasYEstilosDinamicosExcel(outPath, wb._dynamicTablesMeta);
+            }
             excelWriteStats.totalWrites++;
             excelWriteStats.successfulWrites++;
             excelWriteStats.lastWriteTime = new Date().toISOString();
@@ -1032,7 +1402,7 @@ function reconciliarSistemaConExcelOficial(customExcelPath) {
         const progRaw = r[3] ? String(r[3]).trim() : '';
         const montoRaw = r[4];
         const modRaw = r[5] ? String(r[5]).trim() : '';
-        const turnoRaw = r[6] ? String(r[6]).trim() : 'Mañana';
+        const turnoRaw = r[6] ? String(r[6]).trim() : '';
         const dniRaw = r[7] !== undefined && r[7] !== null ? String(r[7]).trim() : '';
         const celRaw = r[8] !== undefined && r[8] !== null ? String(r[8]).trim() : '';
         const obsRaw = r[9] ? String(r[9]).trim() : '';
@@ -1045,7 +1415,8 @@ function reconciliarSistemaConExcelOficial(customExcelPath) {
         const carrera = isAnulado ? 'Anulado' : mapProgramaToCarrera(progRaw);
         const estado = isAnulado ? 'Anulado' : 'Pagado';
         const monto = isAnulado ? 0 : (parseFloat(montoRaw) || 0);
-        const fecha = parseExcelDate(r[1]);
+        const parsedF = parseExcelDate(r[1]);
+        const fecha = (parsedF && parsedF !== 'N/A') ? parsedF : (recs.length > 0 ? recs[recs.length - 1].fecha : '2026-01-19');
         const concepto = isAnulado ? 'Anulado' : mapConcepto(progRaw, modRaw);
         const comprobante = String(num).padStart(7, '0');
         const encargado = isAnulado ? 'N/A' : assignDocente(carrera, turnoRaw, obsRaw);
@@ -1269,9 +1640,12 @@ function ejecutarCierreAnual(anio, notas = '') {
     // 4. Crear snapshot de Excel Oficial para el Cierre
     const excelCierreName = `${IS_DEMO ? 'CEPRO_Control_DEMO' : 'CEPRO_Control_MICAELA_BASTIDAS'}_${anioNum}_CIERRE_OFICIAL.xlsx`;
     const excelCierrePath = path.join(CIERRES_ANUALES_DIR, excelCierreName);
-    const wb = generarLibroExcelActualizado();
+    const wb = generarLibroExcelActualizado(anioNum);
     if (wb && XLSX) {
         XLSX.writeFile(wb, excelCierrePath);
+        if (wb._dynamicTablesMeta) {
+            aplicarTablasYEstilosDinamicosExcel(excelCierrePath, wb._dynamicTablesMeta);
+        }
     } else {
         const currentExcel = EXCEL_PATH;
         if (fs.existsSync(currentExcel)) fs.copyFileSync(currentExcel, excelCierrePath);
@@ -1587,8 +1961,9 @@ const server = http.createServer(async (req, res) => {
 
             let filePath = resolvedPath;
             if (!fs.existsSync(filePath)) {
+                const embeddedPublicDir = path.normalize(path.join(__dirname, 'public'));
                 const altPath = path.normalize(path.join(__dirname, pathname));
-                if (altPath.startsWith(publicDir) && fs.existsSync(altPath)) {
+                if (altPath.startsWith(embeddedPublicDir) && fs.existsSync(altPath)) {
                     filePath = altPath;
                 }
             }
@@ -2038,8 +2413,22 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             try {
                 const body = await parseBody(req);
                 const cfgAnio = db.prepare("SELECT valor FROM configuracion WHERE clave = 'anio_activo'").get();
-                const anio = body.anio || (cfgAnio ? cfgAnio.valor : 2026);
-                const result = ejecutarCierreAnual(anio, body.notas || '');
+                const rawAnio = String(body.anio !== undefined ? body.anio : (cfgAnio ? cfgAnio.valor : '2026')).trim();
+                if (!/^\d{4}$/.test(rawAnio)) {
+                    sendJSON(res, { error: "Año inválido para cierre anual (use formato YYYY, ej: 2026)." }, 400);
+                    return;
+                }
+                const anioInt = parseInt(rawAnio, 10);
+                if (anioInt < 2020 || anioInt > 2100) {
+                    sendJSON(res, { error: "Año fuera de rango permitido (2020–2100)." }, 400);
+                    return;
+                }
+                const existeAnio = db.prepare("SELECT anio FROM anios_lectivos WHERE anio = ?").get(anioInt);
+                if (!existeAnio) {
+                    sendJSON(res, { error: `El año lectivo ${anioInt} no se encuentra registrado.` }, 404);
+                    return;
+                }
+                const result = ejecutarCierreAnual(anioInt, body.notas || '');
                 sendJSON(res, result);
                 return;
             } catch (err) {
@@ -2053,11 +2442,17 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         if (pathname === '/api/sistema/apertura-anio' && method === 'POST') {
             try {
                 const body = await parseBody(req);
-                if (!body.anio) {
-                    sendJSON(res, { error: "Debe indicar el año a aperturar (ej: 2027)" }, 400);
+                const rawAnio = String(body.anio || '').trim();
+                if (!/^\d{4}$/.test(rawAnio)) {
+                    sendJSON(res, { error: "Debe indicar un año numérico válido de 4 dígitos (ej: 2027)" }, 400);
                     return;
                 }
-                const result = ejecutarAperturaAnio(body.anio, {
+                const anioInt = parseInt(rawAnio, 10);
+                if (anioInt < 2020 || anioInt > 2100) {
+                    sendJSON(res, { error: "Año fuera de rango permitido (2020–2100)" }, 400);
+                    return;
+                }
+                const result = ejecutarAperturaAnio(anioInt, {
                     transferir_saldo: !!body.transferir_saldo,
                     correlativo_inicio: body.correlativo_inicio || '000001',
                     notas: body.notas || ''
@@ -2075,12 +2470,24 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
         if (pathname === '/api/sistema/cambiar-anio-activo' && method === 'POST') {
             try {
                 const body = await parseBody(req);
-                const anio = String(body.anio || '2026').trim();
-                const anioInt = parseInt(anio, 10) || 2026;
+                const anio = String(body.anio || '').trim();
+                if (!/^\d{4}$/.test(anio)) {
+                    sendJSON(res, { error: "Año inválido. Ingrese un año numérico de 4 dígitos (ej: 2026)." }, 400);
+                    return;
+                }
+                const anioInt = parseInt(anio, 10);
+                if (anioInt < 2020 || anioInt > 2100) {
+                    sendJSON(res, { error: "Año fuera de rango permitido (2020–2100)." }, 400);
+                    return;
+                }
+                const rowAnio = db.prepare("SELECT anio, correlativo_inicio FROM anios_lectivos WHERE anio = ?").get(anioInt);
+                if (!rowAnio) {
+                    sendJSON(res, { error: `El año ${anioInt} no existe en el catálogo de años lectivos. Debe aperturarlo primero.` }, 404);
+                    return;
+                }
                 db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('anio_activo', ?)").run(anio);
 
                 // Sincronizar correlativo inicial correspondiente a ese año
-                const rowAnio = db.prepare("SELECT correlativo_inicio FROM anios_lectivos WHERE anio = ?").get(anioInt);
                 const corrAnio = (rowAnio && rowAnio.correlativo_inicio) ? rowAnio.correlativo_inicio : (anioInt === 2026 ? '000601' : '000001');
                 db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('correlativo_inicio', ?)").run(corrAnio);
                 const prox = obtenerProximoCorrelativoAnio(anioInt);
@@ -2102,7 +2509,12 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
 
         // Eliminar un año secundario (ej. 2027) conservando siempre el 2026 oficial
         if ((pathname.startsWith('/api/sistema/anios/eliminar/') || (pathname.startsWith('/api/sistema/anios/') && method === 'DELETE')) && (method === 'DELETE' || method === 'POST')) {
-            const anioTarget = parseInt(pathname.split('/').pop(), 10);
+            const rawTail = pathname.split('/').pop();
+            if (!/^\d{4}$/.test(rawTail)) {
+                sendJSON(res, { error: "Año inválido." }, 400);
+                return;
+            }
+            const anioTarget = parseInt(rawTail, 10);
             if (!anioTarget || isNaN(anioTarget)) {
                 sendJSON(res, { error: "Año inválido." }, 400);
                 return;
@@ -2111,10 +2523,39 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 sendJSON(res, { error: "No es posible eliminar el año oficial principal 2026." }, 400);
                 return;
             }
+            const rowTarget = db.prepare("SELECT anio FROM anios_lectivos WHERE anio = ?").get(anioTarget);
+            if (!rowTarget) {
+                sendJSON(res, { error: `El año ${anioTarget} no existe.` }, 404);
+                return;
+            }
             try {
+                // Localizar estudiantes creados exclusivamente dentro del año a eliminar para no dejar huérfanos en 2026
+                const nombresAnio = db.prepare(`
+                    SELECT DISTINCT LOWER(TRIM(nombre)) as nom, TRIM(COALESCE(dni, '')) as dni
+                    FROM movimientos
+                    WHERE (anio = ? OR strftime('%Y', fecha) = ?) AND rol = 'Estudiante'
+                `).all(anioTarget, String(anioTarget));
+
                 db.prepare("DELETE FROM movimientos WHERE anio = ? OR strftime('%Y', fecha) = ?").run(anioTarget, String(anioTarget));
                 db.prepare("DELETE FROM anios_lectivos WHERE anio = ?").run(anioTarget);
+                db.prepare("DELETE FROM estudiantes WHERE codigo LIKE ?").run(`EST-${anioTarget}-%`);
+
+                for (const item of nombresAnio) {
+                    const tieneOtrosMovs = db.prepare(`
+                        SELECT 1 FROM movimientos
+                        WHERE rol = 'Estudiante' AND (LOWER(TRIM(nombre)) = ? OR (LENGTH(?) >= 6 AND TRIM(COALESCE(dni, '')) = ?))
+                        LIMIT 1
+                    `).get(item.nom, item.dni, item.dni);
+                    if (!tieneOtrosMovs) {
+                        db.prepare(`
+                            DELETE FROM estudiantes
+                            WHERE LOWER(TRIM(nombre)) = ? AND (LENGTH(?) < 6 OR TRIM(COALESCE(dni, '')) = ?)
+                        `).run(item.nom, item.dni, item.dni);
+                    }
+                }
+
                 db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('anio_activo', '2026')").run();
+                db.prepare("INSERT OR REPLACE INTO configuracion (clave, valor) VALUES ('correlativo_inicio', '000601')").run();
 
                 if (fs.existsSync(CIERRES_ANUALES_DIR)) {
                     const files = fs.readdirSync(CIERRES_ANUALES_DIR);
@@ -2124,6 +2565,8 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         }
                     }
                 }
+
+                guardarLibroExcelEnDisco();
 
                 sendJSON(res, {
                     success: true,
@@ -3082,6 +3525,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
             const metodo = data.metodo_pago || 'Efectivo';
             const vencimiento = data.fecha_vencimiento || '';
             let comprobante = (data.comprobante || '').trim();
+            if (comprobante && /^\d+$/.test(comprobante)) comprobante = comprobante.padStart(7, '0');
             const notas = data.notas || '';
             let dni = (data.dni || '').trim();
             let turno = (data.turno || '').trim();
@@ -3103,7 +3547,17 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
 
             let estudianteId = null;
             if (rol === 'Estudiante' && nombre) {
-                const exist = buscarEstudianteExistente(nombre, dni);
+                const esNuevoExplicito = data.modo_estudiante === 'nuevo';
+                let exist = null;
+                if (esNuevoExplicito) {
+                    const dniClean = (dni || '').trim();
+                    if (dniClean && dniClean.length >= 6) {
+                        exist = db.prepare("SELECT * FROM estudiantes WHERE TRIM(COALESCE(dni, '')) = ? LIMIT 1").get(dniClean);
+                    }
+                } else {
+                    exist = buscarEstudianteExistente(nombre, dni);
+                }
+
                 if (exist) {
                     estudianteId = exist.id;
                     if (!dni && exist.dni) dni = exist.dni;
@@ -3120,9 +3574,11 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                         WHERE id = ?
                     `).run(dni || '', turno || '', telefono || '', carrera, grupo, notas, notas, exist.id);
                 } else {
-                    const cod = `EST-${anioMov}-${String(nextNro).padStart(3, '0')}`;
+                    const baseCod = `EST-${String(comprobante || nextNro).replace(/\D/g, '').padStart(6, '0')}`;
+                    const codTaken = db.prepare("SELECT id FROM estudiantes WHERE codigo = ?").get(baseCod);
+                    const cod = codTaken ? `EST-${anioMov}-${String(nextNro).padStart(3, '0')}-${Date.now().toString().slice(-3)}` : baseCod;
                     const resEst = db.prepare("INSERT INTO estudiantes (codigo, nombre, carrera, grupo, dni, turno, telefono, notas) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(cod, nombre, carrera, grupo, dni, turno, telefono, notas || '');
-                    estudianteId = resEst.lastInsertRowid;
+                    estudianteId = Number(resEst.lastInsertRowid);
                 }
             }
 
@@ -3764,6 +4220,19 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     if (exacto.length > 0) movs = exacto;
                 }
 
+                // Contar TODAS las boletas pagadas de esta persona para reflejar cuántas veces ha sacado boleta (Continuantes)
+                const allPaidPersonaMovs = allMatchedMovs.filter(m => m.tipo === 'Ingreso' && m.estado === 'Pagado');
+                const vecesSacadoBoleta = Math.max(allPaidPersonaMovs.length, (countPorNombre.get(nomKey) || 0), (dniEstClean.length >= 6 ? (countPorDni.get(dniEstClean) || 0) : 0));
+                const listaRecibos = allPaidPersonaMovs.map(m => ({
+                    id: m.id,
+                    comprobante: m.comprobante,
+                    fecha: m.fecha,
+                    concepto: m.concepto,
+                    monto: m.monto,
+                    carrera: m.carrera,
+                    notas: m.notas
+                }));
+
                 let totalComprometido = 0;
                 let totalPagado = 0;
                 let saldoPendiente = 0;
@@ -3772,8 +4241,6 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 let diasMinimos = 999;
                 let ultimoComprobante = null;
                 let ultimaNotaRecibo = '';
-                let totalRecibosPagados = 0;
-                const listaRecibos = [];
                 const pagosPorMes = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0, 10: 0, 11: 0, 12: 0 };
 
                 for (const m of movs) {
@@ -3782,18 +4249,6 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     }
                     if (m.notas && !ultimaNotaRecibo) {
                         ultimaNotaRecibo = m.notas;
-                    }
-                    if (m.tipo === 'Ingreso' && m.estado === 'Pagado') {
-                        totalRecibosPagados++;
-                        listaRecibos.push({
-                            id: m.id,
-                            comprobante: m.comprobante,
-                            fecha: m.fecha,
-                            concepto: m.concepto,
-                            monto: m.monto,
-                            carrera: m.carrera,
-                            notas: m.notas
-                        });
                     }
                     const mTotal = m.monto_total || m.monto;
                     const mAbonado = m.monto_abonado || 0;
@@ -3921,7 +4376,7 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     msgUrgencia = `En plazo (${diasMinimos} días)`;
                 }
 
-                const esContinuante = totalRecibosPagados > 1;
+                const esContinuante = vecesSacadoBoleta > 1;
 
                 if (estadoFiltro === 'pendiente') {
                     const esSinAsignar = !est.carrera || est.carrera.trim() === '' || est.carrera === 'Sin Asignar' || est.carrera.includes('Pendiente');
@@ -3940,15 +4395,15 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                     codigo: est.codigo || `EST-${est.id}`,
                     ultimo_comprobante: ultimoComprobante || (est.codigo ? est.codigo.replace(/\D/g, '').padStart(7, '0') : null) || '---',
                     nombre: est.nombre,
-                    dni: est.dni || 'No registrado',
-                    carrera: est.carrera,
-                    grupo: est.grupo || 'General',
+                    dni: est.dni ? est.dni : '',
+                    carrera: est.carrera || '',
+                    grupo: est.grupo || '',
                     ciclo: est.ciclo || 'Ciclo Regular',
                     email: est.email || `${est.nombre.toLowerCase().replace(/ /g, '.')}@institucion.edu`,
-                    telefono: est.telefono || 'No registrado',
-                    turno: est.turno || 'Mañana',
+                    telefono: est.telefono ? est.telefono : '',
+                    turno: est.turno ? est.turno : '',
                     notas: ultimaNotaRecibo || est.notas || '',
-                    total_recibos: totalRecibosPagados,
+                    total_recibos: vecesSacadoBoleta,
                     es_continuante: esContinuante,
                     lista_recibos: listaRecibos,
                     total_comprometido: Math.round(totalComprometido * 100) / 100,
@@ -4012,6 +4467,41 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 }
             }
 
+            if (estadoFiltro === 'continuantes') {
+                const mapaContUnicos = new Map();
+                const mapDniAKey = new Map();
+                const mapNomAKey = new Map();
+                for (const item of resultados) {
+                    const dClean = (item.dni || '').trim();
+                    const nomLow = (item.nombre || '').toLowerCase().trim();
+                    const keyCont = (dClean && dClean.length >= 6 && mapDniAKey.get(dClean))
+                        || (nomLow && mapNomAKey.get(nomLow))
+                        || ((dClean && dClean.length >= 6) ? `DNI:${dClean}` : `NOM:${nomLow}`);
+                    if (dClean && dClean.length >= 6) mapDniAKey.set(dClean, keyCont);
+                    if (nomLow) mapNomAKey.set(nomLow, keyCont);
+
+                    if (!mapaContUnicos.has(keyCont)) {
+                        const recibosAll = Array.isArray(item.lista_recibos) ? item.lista_recibos : [];
+                        const sumaPagadoRecibos = recibosAll.length > 0
+                            ? recibosAll.reduce((s, r) => s + Number(r.monto || 0), 0)
+                            : Number(item.total_pagado || 0);
+                        mapaContUnicos.set(keyCont, {
+                            ...item,
+                            total_pagado: Math.round(sumaPagadoRecibos * 100) / 100,
+                            total_comprometido: Math.round((sumaPagadoRecibos + Number(item.saldo_pendiente || 0)) * 100) / 100,
+                            ultimo_comprobante: (recibosAll[0] && recibosAll[0].comprobante) || item.ultimo_comprobante
+                        });
+                    } else {
+                        const prev = mapaContUnicos.get(keyCont);
+                        if (!prev.dni && item.dni) prev.dni = item.dni;
+                        if (!prev.telefono && item.telefono) prev.telefono = item.telefono;
+                        if (!prev.turno && item.turno) prev.turno = item.turno;
+                    }
+                }
+                resultados.length = 0;
+                resultados.push(...mapaContUnicos.values());
+            }
+
             resultados.sort((a, b) => {
                 const getRank = x => x.estado_financiero === 'deben_todo' ? 1 : (x.estado_financiero === 'faltan_completar' ? 2 : 3);
                 if (getRank(a) !== getRank(b)) return getRank(a) - getRank(b);
@@ -4030,28 +4520,49 @@ INSTRUCCIONES DE RESTABLECIMIENTO:
                 return;
             }
 
-            const movimientos = db.prepare(`
+            const dniEstDet = (est.dni || '').trim();
+            const nomEstDet = (est.nombre || '').trim();
+            const movByNom = db.prepare(`
                 SELECT *,
                        julianday(fecha_vencimiento) - julianday(date('now')) as dias_restantes
                 FROM movimientos 
-                WHERE LOWER(nombre) = LOWER(?) AND rol = 'Estudiante'
-                ORDER BY id DESC
-            `).all(est.nombre);
+                WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) AND rol = 'Estudiante'
+                ORDER BY fecha DESC, id DESC
+            `).all(nomEstDet);
+            const movByDni = (dniEstDet && dniEstDet.length >= 6)
+                ? db.prepare(`
+                    SELECT *,
+                           julianday(fecha_vencimiento) - julianday(date('now')) as dias_restantes
+                    FROM movimientos 
+                    WHERE TRIM(COALESCE(dni, '')) = ? AND rol = 'Estudiante'
+                    ORDER BY fecha DESC, id DESC
+                `).all(dniEstDet)
+                : [];
+            const seenDet = new Set();
+            const movimientos = [...movByDni, ...movByNom]
+                .filter(m => { if (seenDet.has(m.id)) return false; seenDet.add(m.id); return true; })
+                .sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.id - a.id));
 
             const abonosDirectos = db.prepare(`
                 SELECT a.id, a.fecha, a.monto, a.metodo_pago, a.comprobante, a.notas, m.concepto as concepto_original, a.movimiento_id
                 FROM abonos a
                 JOIN movimientos m ON a.movimiento_id = m.id
-                WHERE LOWER(m.nombre) = LOWER(?)
+                WHERE LOWER(TRIM(m.nombre)) = LOWER(TRIM(?)) OR (LENGTH(?) >= 6 AND TRIM(COALESCE(m.dni, '')) = ?)
                 ORDER BY a.fecha DESC
-            `).all(est.nombre);
+            `).all(nomEstDet, dniEstDet, dniEstDet);
 
-            const pagosCompletos = db.prepare(`
-                SELECT id as movimiento_id, id, fecha, monto, metodo_pago, comprobante, notas, concepto as concepto_original
-                FROM movimientos
-                WHERE LOWER(nombre) = LOWER(?) AND rol = 'Estudiante' AND estado = 'Pagado' AND tipo = 'Ingreso'
-                ORDER BY fecha DESC, id DESC
-            `).all(est.nombre);
+            const pagosCompletos = movimientos
+                .filter(m => m.estado === 'Pagado' && m.tipo === 'Ingreso')
+                .map(m => ({
+                    movimiento_id: m.id,
+                    id: m.id,
+                    fecha: m.fecha,
+                    monto: m.monto,
+                    metodo_pago: m.metodo_pago,
+                    comprobante: m.comprobante,
+                    notas: m.notas,
+                    concepto_original: m.concepto
+                }));
 
             const abonos = [...abonosDirectos];
             for (const p of pagosCompletos) {

@@ -276,7 +276,7 @@ async function runTestSuite() {
     try {
         const { execSync } = require('child_process');
         const outUser = execSync('node tests/test_user_workflows.js', { encoding: 'utf8' });
-        assert(outUser.includes('15 pruebas pasadas, 0 pruebas falladas'), "15/15 Flujos de Usuario Operativos completados con éxito");
+        assert(outUser.includes('25 pruebas pasadas, 0 pruebas falladas'), "25/25 Flujos de Usuario Operativos completados con éxito");
     } catch (e) {
         assert(false, "Flujos de usuario fallaron: " + e.message);
     }

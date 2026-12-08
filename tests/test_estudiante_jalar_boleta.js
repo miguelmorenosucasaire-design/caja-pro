@@ -24,7 +24,7 @@ check('Función imprimirBoletaDeEstudianteDirecto implementada', html.includes('
 check('Pobla número de comprobante guardado (form-comprobante)', html.includes("compNum = String(m.comprobante).replace(/\\D/g, '').padStart(7, '0')"));
 check('Pobla monto guardado (form-monto)', html.includes("montoFinal = m ? (m.monto_total || m.monto || 0) : (est.total_pagado || 0)"));
 check('Pobla concepto guardado (form-concepto)', html.includes("conceptoFinal = (m ? m.concepto : '')"));
-check('Pobla notas guardadas (form-notas)', html.includes("notasFinal = (m ? m.notas : '')"));
+check('Pobla notas guardadas (form-notas)', html.includes("rawNotas = (m ? m.notas : '') || conceptoFinal || ''") && html.includes("document.getElementById('form-notas').value = notasFinal"));
 check('Configura casillas de módulos y conceptos oficiales según texto guardado', html.includes('modalCuadrosEstado.modulos[0] = true') && html.includes('modalCuadrosEstado.modulos[1] = true'));
 check('Sincroniza en vivo la boleta modal dual con los datos recuperados', html.includes('actualizarBoletaModalEnVivo()'));
 
